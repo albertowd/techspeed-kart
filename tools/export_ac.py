@@ -20,10 +20,10 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import blender_bridge as bb  # noqa: E402
 import kn5  # noqa: E402
-from cars import ACTIVE_CARS, CARS, built_skins  # noqa: E402
+from cars import ACTIVE_CARS, CARS, built_skins, governed_torque  # noqa: E402
 from textures import skins_dir  # noqa: E402
 import ac_driver  # noqa: E402
-from kart_model import ATLAS, family, DRIVER_EYE_BACK, DRIVER_EYE_X, DRIVER_EYE_Z, FLOOR_Z, KINGPIN_AXIS, PEDAL_TRAVEL, PEDAL_X, PEDAL_Y, PEDAL_Z, SEAT_OFFSET_X, warp_y  # noqa: E402
+from kart_model import ATLAS, family, DRIVER_EYE_BACK, DRIVER_EYE_X, DRIVER_EYE_Z, KINGPIN_AXIS, PEDAL_TRAVEL, PEDAL_X, PEDAL_Y, PEDAL_Z, SEAT_OFFSET_X, warp_y  # noqa: E402
 from materials import MATERIALS  # noqa: E402
 
 ROOT = os.path.dirname(HERE)
@@ -33,6 +33,10 @@ ONBOARD_ENGINE_VOLUME = 1.4     # CSP multiplier on the cockpit engine (the exte
 # centrifugalClutch.lua turns into the same model): a ~1.2 kg drum and shoes, cooling to the air (~40 s time constant),
 # a warning at 150 C, from 200 C losing grip down to half at 300 C, ruined (a quarter grip) at 320 C.
 CLUTCH_THERMALS = dict(mass=1.2, cp=490.0, cool=20.0 * 0.75, warn=150.0, safe=200.0, span=100.0, ruin=320.0)
+# tyres.ini ROLLING_RESISTANCE_0 per unit of rolling resistance coefficient, from the script's steady log lines
+# (2026-11-19, 9hp at Velopark, flat out on 24/65): at 35 the kart levelled off at 65-67 km/h with ~85 N rolling; at
+# 13, ~19 N. Between them ~3.1 N per unit; the ~50 N for 0.025 (and ~71.5 km/h) is at ~23. 23 / 0.025 = 920.
+AC_RR0_PER_CRR = 920
 CLUTCH_SCRIPT = """\
 -- Techspeed rental kart (Custom Shaders Patch car physics script): direct chain drive, one gear, no neutral, no
 -- reverse, and a centrifugal clutch on the engine that heats up when it slips.
@@ -52,6 +56,79 @@ local COOL, SAFE, SPAN, RUIN, WARN = %(cool).2f, %(safe).1f, %(span).1f, %(ruin)
 local tAmb = 25
 local temp = tAmb
 local ruined = false
+-- On a race grid AC holds the karts still until the start, and its AI revs the engines there. With the clutch
+-- engaging against the held kart it slipped at full engine torque (~5 kW into the drum, ~8 C a second), was ruined
+-- before the lights went out and the AI crawled away and retired. Until the start the clutch stays open and cool,
+-- like a driver on the grid holding the kart with the clutch disengaged.
+local held = false
+-- The rental's brake pedal also frees the clutch (it only couples with the brake off): from BRAKE0 of pedal the
+-- clutch lets go, by BRAKE1 it's free, so braking neither drags the engine down nor loads the clutch. Only for a
+-- human driver: AC's AI rides the brake and the throttle together (pulling out of its pit box, trail braking), and
+-- with the interlock it lost drive and looped pit stops or crawled.
+local BRAKE0, BRAKE1 = %(brake0).2f, %(brake1).2f
+local brakeFree = 1
+-- trouble reports in the CSP log (custom_shaders_patch.log), lines starting "techspeed": a hot or ruined clutch,
+-- or a kart on the throttle that hasn't moved for a few seconds
+local hotLogged, ruinLogged, stuckTime = false, false, 0
+local cbCalls, cbTorque, cbSlip = 0, 0, 0                   -- what the clutch below last did, for the stuck report
+-- coast-down for a human driver: off both pedals with the clutch open (below RPM0), the kart slows on drag and
+-- rolling resistance alone; the log gets the deceleration and the rolling resistance it implies
+local MASS, CDA, R_TYRE = %(mass_kg).1f, %(cda).3f, %(r_tyre).4f
+local coastTime, coastV0, coastSumV = 0, 0, 0
+-- steady flat-out speed for a human driver: drive force from the engine's torque against air drag; what's left is
+-- rolling resistance (on a flat straight)
+local steadyTime, steadyV0, steadyLogged = 0, 0, -1
+-- every kart's start: where it stood at the green and where it is 10 s later (to find what blocks a grid)
+local startPos, startClock, startLogged = nil, 0, false
+local STEER_LOCK, aiSteerIn = %(steer_lock).1f, 0
+-- the front wheels' lock (deg) and the wheelbase (m), for the most steering the front tyres can use at a speed
+local WHEEL_LOCK, WHEELBASE = %(wheel_lock).2f, %(wheelbase).3f
+local aiStuck, aiReverse, aiForward, aiStraight = 0, 0, 0, false
+local aiSteerOut, steerDeg = 0, false
+-- the other karts looked at 10 times a second, not every physics step: after a race all 36 stopped at their pit
+-- boxes, each looking at the other 35 333 times a second, and AC ran at 99%% CPU
+local nearClock, queued, beside = 0, false, 0
+-- (isInPit: whether this CSP has it; a missing field on a car's state is an error)
+local hasInPit = pcall(function() return ac.getCar(0).isInPit end)
+local wasPitBound = false
+
+-- another kart within 3.5 m ahead (way 1) or behind (way -1) of this one, and within 1.6 m either side of its way
+local function kartNear(way)
+  local sim = ac.getSim()
+  local me = ac.getCar(car and car.index or 0)
+  if sim == nil or me == nil then return false end
+  for i = 0, sim.carsCount - 1 do
+    local c = ac.getCar(i)
+    if c ~= nil and c.index ~= me.index then
+      local dx, dz = c.position.x - me.position.x, c.position.z - me.position.z
+      local along = (dx * me.look.x + dz * me.look.z) * way
+      local side = math.abs(dx * me.look.z - dz * me.look.x)
+      if along > 0.3 and along < 3.5 and side < 1.6 then return true end
+    end
+  end
+  return false
+end
+-- another kart alongside this one (within 2.2 m ahead or behind) less than 2.2 m from it, centre to centre: 1 on
+-- its left, -1 on its right, 0 none
+local function kartBeside()
+  local sim = ac.getSim()
+  local me = ac.getCar(car and car.index or 0)
+  if sim == nil or me == nil then return 0 end
+  for i = 0, sim.carsCount - 1 do
+    local c = ac.getCar(i)
+    if c ~= nil and c.index ~= me.index then
+      local dx, dz = c.position.x - me.position.x, c.position.z - me.position.z
+      local along = dx * me.look.x + dz * me.look.z
+      local left = dx * me.look.z - dz * me.look.x
+      if math.abs(along) < 2.2 and math.abs(left) < 2.2 then return left > 0 and 1 or -1 end
+    end
+  end
+  return 0
+end
+local sinceGreen = 0
+local crashClock, crashCooldown = 0, 0
+local trace, steerHist, speedHist, traceAt = {}, {}, {}, 1
+local aiClutch = -1
 
 local function grip()
   if ruined then return 0.25 end
@@ -60,21 +137,292 @@ end
 
 -- engine and gearbox speeds in rad/s; returns the torque back on the engine and the torque into the gearbox
 ac.replaceClutch(function (engineVelocity, rootVelocity, engineInertia, rootInertia, clutchAmount, dt)
+  if held then
+    temp = temp - COOL * (temp - tAmb) * dt / HEAT_CAP
+    return 0, 0
+  end
   local rpm = engineVelocity * (30 / math.pi)
   local x = math.min(1, math.max(0, (rpm - RPM0) / (RPM1 - RPM0)))
-  local capacity = LOCK * x * x * (3 - 2 * x) * grip()
+  local capacity = LOCK * x * x * (3 - 2 * x) * grip() * brakeFree
   local slip = engineVelocity - rootVelocity
   local torque = capacity * slip / (math.abs(slip) + 4)
   temp = temp + (math.abs(torque * slip) - COOL * (temp - tAmb)) * dt / HEAT_CAP
   if temp >= RUIN then temp, ruined = RUIN, true end
+  cbCalls, cbTorque, cbSlip = cbCalls + 1, torque, slip
   return -torque, torque
 end)
 
 function script.update(dt)
-  carPh.gearUp, carPh.gearDown, carPh.requestedGearIndex = false, false, -1         -- no gear to select
-  ac.overrideSpecificValue(ac.CarPhysicsValueID.DrivetrainEngagedGear, 2)           -- 0 R, 1 N, 2 first
-  ac.overrideSpecificValue(ac.CarPhysicsValueID.DrivetrainOpenThreshold, 0)         -- the clutch above always runs
+  local isAI = carPh.inputMethod == ac.InputMethod.AI
+  local steerAsked = carPh.steer or 0                -- the driver's (or AI's) steering, before the script touches it
+  if math.abs(steerAsked) > 1.01 then steerDeg = true end                -- steering read as degrees, not -1..1
   tAmb = carPh.ambientTemperature or tAmb
+  local sim = ac.getSim()
+  held = sim ~= nil and sim.raceSessionType == ac.SessionType.Race and not sim.isSessionStarted
+  if sim ~= nil and sim.isSessionStarted then sinceGreen = sinceGreen + dt end
+  local csAI = isAI and ac.getCar(car and car.index or 0) or nil
+  -- the start aids below (steering limit, throttle floor) only off the grid: left on, they put AI karts leaving the
+  -- pits (tight, slow, full lock) into the pit-exit wall
+  local inPits = csAI ~= nil and csAI.isInPitlane
+  -- heading for the pits, in the lane or at its box (after the flag every kart drives to its box and stops there:
+  -- not stuck)
+  local pitBound = csAI ~= nil and (csAI.isInPitlane or csAI.isAIGoingToPits or (hasInPit and csAI.isInPit))
+  if csAI ~= nil and csAI.isAIGoingToPits ~= wasPitBound then
+    wasPitBound = csAI.isAIGoingToPits
+    -- why the AI pits (in a 4-lap race, with damage off, all 35 headed in on the 3rd lap)
+    pcall(function()
+      local w = {}
+      for i = 0, 3 do
+        local wh = csAI.wheels[i]
+        w[#w + 1] = string.format('%%.3f/%%.1f km/%%.0f C', wh.tyreWear, wh.tyreVirtualKM, wh.tyreCoreTemperature)
+      end
+      ac.log(string.format('techspeed car %%d pits: going %%s, lap %%d, fuel %%.2f l, engine life %%.0f, damage '
+        .. '%%.0f/%%.0f/%%.0f/%%.0f/%%.0f, spline %%.3f, tyres (wear/virtual/core) %%s', car and car.index or -1,
+        tostring(wasPitBound), csAI.lapCount, csAI.fuel, csAI.engineLifeLeft, csAI.damage[0], csAI.damage[1],
+        csAI.damage[2], csAI.damage[3], csAI.damage[4], csAI.splinePosition, table.concat(w, ', ')))
+    end)
+  end
+  nearClock = nearClock - dt
+  if isAI and nearClock <= 0 then
+    nearClock = 0.1
+    queued = carPh.speedKmh < 2 and kartNear(1)
+    beside = sinceGreen < 15 and carPh.speedKmh < 30 and kartBeside() or 0
+  end
+  local startAid = sinceGreen < 15 and not inPits
+  if isAI and not held and not inPits then
+    -- the AI steers hard for its line from a grid slot or after an off, and at a standstill the turned front tyres
+    -- held the kart against the throttle (a driver turns less and rolls; the AI went to full lock on the grass and
+    -- stayed there). Below 10 km/h its steering is limited to 35%% of lock, the limit fading out by 20 km/h, all race
+    -- (not in the pit lane, where it needs the lock). (steer read as degrees when over 1)
+    local s = carPh.steer or 0
+    aiSteerIn = s
+    local unit = steerDeg and STEER_LOCK or 1
+    local k = math.min(1, math.max(0, (carPh.speedKmh - 10) / 10))
+    local lim = unit * (0.35 + 0.65 * k)
+    -- at speed, no more lock than the front tyres can use: the turn the kart's grip allows (1.4 g) plus the tyres'
+    -- slip (their peak at 7.5 deg, and a little). Through Velopark's north turn at ~50 km/h the AI asked 90%% of lock
+    -- (~45%% is all the tyres use there), the kart ploughed on, and it flicked to full lock the other way
+    local v = carPh.speedKmh / 3.6
+    if v > 3 then
+      local useful = (math.deg(math.atan(WHEELBASE * 1.4 * 9.81 / (v * v))) + 9) / WHEEL_LOCK
+      lim = math.min(lim, unit * math.max(0.3, useful))
+    end
+    if startAid then
+      -- off the grid, the karts go straight in their columns until they are rolling: with 36 karts, the 4th row's
+      -- pair asked ~90%% lock towards each other for the line between them, met side by side and stopped the rows
+      -- behind. 12%% of lock below 20 km/h, all of it by 35 km/h.
+      local g = math.min(1, math.max(0, (carPh.speedKmh - 20) / 15))
+      lim = math.min(lim, unit * (0.12 + 0.88 * g))
+    end
+    if math.abs(s) > lim then s = s > 0 and lim or -lim end
+    if startAid and carPh.speedKmh < 30 then
+      -- and none towards a kart alongside: even at 12%% the 4th row's pair closed 5 m in 8 m and met. A little away
+      -- from it instead.
+      if beside ~= 0 and s * beside < 0 then s = beside * 0.06 * unit end
+    end
+    carPh.steer = s
+  end
+  if isAI and not held and startAid then
+    -- and with that much steering asked it kept to ~11%% throttle at the clutch's bite point, standing still, until
+    -- AC retired it (on Velopark and on Monza). Off the brake below 5 km/h it gets at least 70%% throttle, so it
+    -- rolls and finds its line.
+    if carPh.speedKmh < 5 and (carPh.brake or 0) < 0.05 and not carPh.areControlsLocked then
+      carPh.gas = math.max(carPh.gas or 0, 0.7)
+    end
+  end
+  if held then
+    -- a (re)start: the start aids, the unsticking and the start report begin again (after a restart the timer ran
+    -- on, the aids were off and the unsticking backed the AI karts off the grid)
+    sinceGreen, aiStuck, aiReverse, aiForward, startLogged, startPos = 0, 0, 0, 0, false, nil
+  end
+  if isAI then
+    -- the AI's brakes: the rental brakes the rear axle only. Braking into Velopark's north hairpin while turning in,
+    -- the kart's yaw swung side to side every 0.1 s and the AI's steering chased it off the track (a driver feels
+    -- it; the AI can't). AI karts get 45%% of their braking on the front axle, and their pedal held to 70%%.
+    ac.overrideSpecificValue(ac.CarPhysicsValueID.BrakeFrontBias, 0.45)
+    if not held and aiReverse <= 0 then carPh.brake = math.min(carPh.brake or 0, 0.7) end
+  end
+  if isAI and not held then
+    -- unsticking: tangled in a first-corner pile (wheels still on the throttle) or sat in neutral wanting reverse,
+    -- the AI karts stayed put until AC retired them. The rentals have no reverse (marshals push them); the AI gets a
+    -- short one: 2 s back at 60%% throttle, wheels straight, then first gear again. Only with no kart close behind
+    -- (in a 36-kart start the stopped ones backed into the rows behind, over and over, till AC retired them): with
+    -- a kart behind it drives off with its wheels straight instead (one queued behind a kart isn't stuck).
+    -- (the gear goes in directly: AC ignored requestedGearIndex from here, the kart stayed in first)
+    if aiForward > 0 and aiStraight then carPh.steer = 0 end
+    if aiReverse > 0 then
+      aiReverse = aiReverse - dt
+      ac.overrideSpecificValue(ac.CarPhysicsValueID.DrivetrainEngagedGear, 0)         -- 0 R, 1 N, 2 first
+      carPh.gas, carPh.brake, carPh.steer = 0.6, 0, 0
+      if aiReverse <= 0 then
+        aiForward = 1.5
+        ac.log(string.format('techspeed car %%d recover: reversed, gear %%d, %%.1f km/h, %%.0f rpm', car and car.index or -1,
+          carPh.gear, carPh.speedKmh, carPh.rpm))
+      end
+    elseif aiForward > 0 then
+      aiForward = aiForward - dt
+      ac.overrideSpecificValue(ac.CarPhysicsValueID.DrivetrainEngagedGear, 2)
+      if aiStraight then carPh.gas, carPh.brake = math.max(carPh.gas or 0, 0.7), 0 end
+    else
+      -- stopped and off the brake (any throttle: stuck at full lock on the grass it gave little) or in neutral, and
+      -- not queued behind a kart (in a 36-kart jam the back rows backed out every 6 s, waiting for the front)
+      if not carPh.areControlsLocked and not pitBound and carPh.speedKmh < 2
+          and ((carPh.brake or 0) < 0.1 or carPh.gear == 1) and not queued then
+        aiStuck = aiStuck + dt
+      else
+        aiStuck = 0
+      end
+      if aiStuck > 3 then
+        aiStuck = 0
+        local behind = kartNear(-1)
+        if not behind then
+          aiReverse, aiStraight = 2, false
+        else
+          aiForward, aiStraight = 2, true
+          carPh.gas = math.max(carPh.gas or 0, 0.7)
+        end
+        local me = ac.getCar(car and car.index or 0)
+        ac.log(string.format('techspeed car %%d recover: %%s at x %%.1f z %%.1f (gear %%d, %%.0f rpm, gas %%.2f, brake %%.2f)',
+          car and car.index or -1, not behind and 'backing out' or 'straight on', me and me.position.x or 0,
+          me and me.position.z or 0, carPh.gear, carPh.rpm, carPh.gas or 0, carPh.brake or 0))
+      end
+    end
+    -- and its steering turns no faster than 2.5 locks a second (a quick driver's hands): mid-corner it swung 0.07 to
+    -- 0.63 and back every 0.1 s, the kart hopping on the asphalt
+    local unit = steerDeg and STEER_LOCK or 1
+    local step = 2.5 * dt
+    aiSteerOut = math.max(aiSteerOut - step, math.min(aiSteerOut + step, (carPh.steer or 0) / unit))
+    carPh.steer = aiSteerOut * unit
+  elseif isAI then
+    aiSteerOut = (carPh.steer or 0) / (steerDeg and STEER_LOCK or 1)
+  end
+  if not isAI then
+    carPh.gearUp, carPh.gearDown, carPh.requestedGearIndex = false, false, -1       -- no gear to select
+    ac.overrideSpecificValue(ac.CarPhysicsValueID.DrivetrainEngagedGear, 2)         -- 0 R, 1 N, 2 first
+    ac.overrideSpecificValue(ac.CarPhysicsValueID.DrivetrainOpenThreshold, 0)       -- the clutch above always runs
+  end
+  -- AI-driven cars get none of it: CSP doesn't run the replaced clutch above for them (its call count stayed 0),
+  -- and with their gear forced or their clutch overridden they sat at ~2700 rpm with the wheels still. They drive
+  -- AC's own one-gear drivetrain and autoclutch, selecting first themselves (ai.ini GEARS UP below the governor).
+  local b = math.min(1, math.max(0, ((carPh.brake or 0) - BRAKE0) / (BRAKE1 - BRAKE0)))
+  brakeFree = isAI and 1 or 1 - b * b * (3 - 2 * b)
+  local id = car and car.index or -1
+  if temp >= WARN and not hotLogged then
+    hotLogged = true
+    ac.log(string.format('techspeed car %%d: clutch over %%.0f C at %%.0f km/h (ai %%s)', id, WARN, carPh.speedKmh, tostring(isAI)))
+  end
+  if ruined and not ruinLogged then
+    ruinLogged = true
+    ac.log(string.format('techspeed car %%d: clutch ruined at %%.0f km/h (ai %%s)', id, carPh.speedKmh, tostring(isAI)))
+  end
+  if not held and not carPh.areControlsLocked and carPh.speedKmh < 5 and (carPh.gas or 0) > 0.3 then
+    stuckTime = stuckTime + dt
+  else
+    stuckTime = 0
+  end
+  if stuckTime > 3 then
+    stuckTime = -7                                                                    -- again every 10 s
+    local rl, rr = carPh.wheels[2], carPh.wheels[3]
+    ac.log(string.format('techspeed car %%d stuck: %%.1f km/h, %%.0f rpm, gas %%.2f, brake %%.2f, clutch %%.0f C, grip %%.2f, '
+      .. 'brake-free %%.2f, gear %%d, ai %%s, held %%s, started %%s, clutch input %%.2f, locked %%s | clutch fn calls %%d, '
+      .. 'torque %%.1f Nm, slip %%.0f rad/s | rear wheels %%.0f/%%.0f rad/s, fx %%.0f/%%.0f N, load %%.0f/%%.0f N, '
+      .. 'surface grip %%.2f, pitlane %%s, ai clutch %%.2f', id, carPh.speedKmh, carPh.rpm, carPh.gas or 0, carPh.brake or 0,
+      temp, grip(), brakeFree, carPh.gear, tostring(isAI), tostring(held), tostring(sim and sim.isSessionStarted),
+      carPh.clutch or -1, tostring(carPh.areControlsLocked), cbCalls, cbTorque, cbSlip,
+      rl.angularSpeed, rr.angularSpeed, rl.fx, rr.fx, rl.load, rr.load, rl.surfaceGrip, tostring(rl.surfacePitlane), aiClutch))
+    local p = carPh.position
+    local w = carPh.wheels
+    ac.log(string.format('techspeed car %%d where: x %%.2f y %%.2f z %%.2f | wheels LF/RF/LR/RR surface %%s/%%s/%%s/%%s, grip '
+      .. '%%.2f/%%.2f/%%.2f/%%.2f, depth %%.3f/%%.3f/%%.3f/%%.3f, load %%.0f/%%.0f/%%.0f/%%.0f, valid track %%s/%%s/%%s/%%s', id,
+      p.x, p.y, p.z, tostring(w[0].surfaceExtendedType), tostring(w[1].surfaceExtendedType),
+      tostring(w[2].surfaceExtendedType), tostring(w[3].surfaceExtendedType), w[0].surfaceGrip, w[1].surfaceGrip,
+      w[2].surfaceGrip, w[3].surfaceGrip, w[0].depth, w[1].depth, w[2].depth, w[3].depth, w[0].load, w[1].load,
+      w[2].load, w[3].load, tostring(w[0].surfaceValidTrack), tostring(w[1].surfaceValidTrack),
+      tostring(w[2].surfaceValidTrack), tostring(w[3].surfaceValidTrack)))
+  end
+  if not startLogged and sim ~= nil and sim.raceSessionType == ac.SessionType.Race and sim.isSessionStarted then
+    if startPos == nil then startPos, startClock = carPh.position:clone(), 0 end
+    startClock = startClock + dt
+    if startClock > 10 then
+      startLogged = true
+      local p = carPh.position
+      ac.log(string.format('techspeed car %%d start: from x %%.2f z %%.2f to x %%.2f z %%.2f, %%.1f m in 10 s, now %%.1f km/h, '
+        .. '%%.0f rpm, gas %%.2f, brake %%.2f, gear %%d, ai %%s, steer %%.2f (asked %%.2f), front fy %%.0f/%%.0f N, fx %%.0f/%%.0f N',
+        id, startPos.x, startPos.z, p.x, p.z,
+        math.sqrt((p.x - startPos.x) ^ 2 + (p.z - startPos.z) ^ 2), carPh.speedKmh, carPh.rpm, carPh.gas or 0,
+        carPh.brake or 0, carPh.gear, tostring(isAI), carPh.steer or 0, aiSteerIn, carPh.wheels[0].fy, carPh.wheels[1].fy,
+        carPh.wheels[0].fx, carPh.wheels[1].fx))
+      local cs = ac.getCar(id)
+      if cs ~= nil then
+        ac.log(string.format('techspeed car %%d race: going to pits %%s, in pit lane %%s, fuel %%.2f l, spline %%.3f, damage '
+          .. '%%.0f/%%.0f/%%.0f/%%.0f, engine life %%.0f, ai level %%.2f aggression %%.2f, wheels outside %%d', id,
+          tostring(cs.isAIGoingToPits), tostring(cs.isInPitlane), cs.fuel, cs.splinePosition, cs.damage[0], cs.damage[1],
+          cs.damage[2], cs.damage[3], cs.engineLifeLeft, cs.aiLevel, cs.aiAggression, cs.wheelsOutside))
+      end
+    end
+  end
+  -- crash, spin and swerve reports (AI): a hit (speed down over 12 km/h in 0.3 s), a spin (yaw over 1.6 rad/s) or a
+  -- swerve (the AI's steering swinging by over 0.8 in 0.3 s) writes the last 3 s, sampled every 0.1 s
+  if isAI and not held then
+    crashClock = crashClock + dt
+    if crashClock > 0.1 then
+      crashClock = 0
+      local p = carPh.position
+      local me = ac.getCar(0)
+      local gap = me and math.sqrt((me.position.x - p.x) ^ 2 + (me.position.z - p.z) ^ 2) or -1
+      local cs = ac.getCar(car and car.index or 0)
+      trace[traceAt] = string.format('%%.0f km/h, steer asked %%.2f, gas %%.2f, brake %%.2f, yaw %%.2f rad/s, track %%.4f, '
+        .. 'x %%.1f z %%.1f, player %%.1f m away, pits %%s', carPh.speedKmh, steerAsked, carPh.gas or 0, carPh.brake or 0,
+        carPh.localAngularVelocity.y, cs and cs.splinePosition or -1, p.x, p.z, gap, tostring(cs and cs.isAIGoingToPits))
+      steerHist[traceAt] = steerAsked
+      speedHist[traceAt] = carPh.speedKmh
+      local back = (traceAt - 4) %% 30 + 1                                  -- 0.3 s ago
+      local drop = (speedHist[back] or carPh.speedKmh) - carPh.speedKmh
+      local swing = math.abs(steerAsked - (steerHist[back] or steerAsked))
+      local yaw = math.abs(carPh.localAngularVelocity.y)
+      crashCooldown = crashCooldown - 0.1
+      if crashCooldown <= 0 and (drop > 12 or yaw > 1.6 or swing > 0.8) then
+        crashCooldown = 8
+        ac.log(string.format('techspeed car %%d %%s at x %%.1f z %%.1f, the last 3 s (oldest first):', car and car.index or -1,
+          drop > 12 and 'hit' or (yaw > 1.6 and 'spin' or 'swerve'), p.x, p.z))
+        for k = 1, 30 do
+          local line = trace[(traceAt + k - 1) %% 30 + 1]
+          if line then ac.log(string.format('techspeed car %%d   %%+.1f s: %%s', car and car.index or -1, (k - 30) * 0.1, line)) end
+        end
+      end
+      traceAt = traceAt %% 30 + 1
+    end
+  end
+  local v = carPh.speedKmh / 3.6
+  if not isAI and (carPh.gas or 0) > 0.9 and v > 11 then
+    if steadyTime == 0 then steadyV0 = v end
+    steadyTime = steadyTime + dt
+    if math.abs(v - steadyV0) > 0.4 then steadyTime = 0
+    elseif steadyTime > 3 and (steadyLogged < 0 or math.abs(v - steadyLogged) > 0.3) then
+      steadyLogged = v
+      local drive = (carPh.engineTorque or 0) * (carPh.gearsFinalRatio or 0) / R_TYRE
+      local drag = 0.5 * (carPh.airDensity or 1.2) * CDA * v * v
+      ac.log(string.format('techspeed car %%d steady: %%.1f km/h for %%.0f s at %%.0f rpm, engine %%.1f Nm x %%.3f -> drive '
+        .. '%%.0f N, air drag %%.0f N, so rolling %%.0f N = %%.4f x weight (if flat)', id, v * 3.6, steadyTime, carPh.rpm,
+        carPh.engineTorque or 0, carPh.gearsFinalRatio or 0, drive, drag, drive - drag, (drive - drag) / (MASS * 9.81)))
+    end
+  else
+    steadyTime = 0
+  end
+  if not isAI and (carPh.gas or 0) < 0.05 and (carPh.brake or 0) < 0.05 and carPh.rpm < RPM0 and v > 6 and v < 15 then
+    if coastTime == 0 then coastV0, coastSumV = v, 0 end
+    coastTime, coastSumV = coastTime + dt, coastSumV + v * dt
+  else
+    if coastTime > 1.5 then
+      local vm, decel = coastSumV / coastTime, (coastV0 - v) / coastTime
+      local drag = 0.5 * (carPh.airDensity or 1.2) * CDA * vm * vm
+      local roll = MASS * decel - drag
+      ac.log(string.format('techspeed car %%d coast: %%.1f s from %%.1f to %%.1f km/h, %%.3f m/s2: %%.0f N in all, air drag '
+        .. '%%.0f N (CdA %%.2f), so rolling %%.0f N = %%.4f x weight', id, coastTime, coastV0 * 3.6, v * 3.6, decel,
+        MASS * decel, drag, CDA, roll, roll / (MASS * 9.81)))
+    end
+    coastTime = 0
+  end
   carPh.controllerInputs[0] = temp
   carPh.controllerInputs[1] = grip()
   if __monitored then
@@ -85,7 +433,7 @@ function script.update(dt)
 end
 
 function script.reset()
-  temp, ruined = tAmb, false
+  temp, ruined, hotLogged, ruinLogged, stuckTime = tAmb, false, false, false, 0
 end
 """
 C = np.array([[-1.0, 0, 0], [0, 0, 1], [0, 1, 0]])
@@ -198,14 +546,16 @@ def merge_baked(baked):
 AC_TEXTURE_GAMMA = 1.5
 
 
-def color_png(rgb):
-    img = Image.new("RGB", (8, 8), tuple(int(max(0, min(1, c)) ** (1 / AC_TEXTURE_GAMMA) * 255) for c in rgb))
+def color_png(rgb, alpha=1.0):
+    col = tuple(int(max(0, min(1, c)) ** (1 / AC_TEXTURE_GAMMA) * 255) for c in rgb)
+    img = Image.new("RGBA", (8, 8), col + (int(alpha * 255),)) if alpha < 1.0 else Image.new("RGB", (8, 8), col)
     b = io.BytesIO()
     img.save(b, "PNG")
     return b.getvalue()
 
 
-def ac_material(name, tex_name):
+def ac_material(name, tex_name, maps=None):
+    """maps: (normal, txMaps, detail) texture names for a material with surface maps (textures._surface_maps)."""
     spec = MATERIALS.get(name, dict(color=(0.5, 0.5, 0.5), metal=0.0, rough=0.5))
     metal, rough = spec["metal"], spec["rough"]
     zero2, zero3, zero4 = (0.0, 0.0), (0.0, 0.0, 0.0), (0.0, 0.0, 0.0, 0.0)
@@ -223,7 +573,19 @@ def ac_material(name, tex_name):
         # clear-coat for paint/plastic
         props += [("fresnelC", 0.02 + 0.25 * metal * shiny ** 2 + 0.35 * metal * shiny ** 4), ("fresnelEXP", 4.0),
                   ("fresnelMaxLevel", 0.06 + 0.45 * metal * shiny ** 2 + 0.45 * metal * shiny ** 4), ("isAdditive", 0.0)]
-    return kn5.Material(name, shader, 0, False, 0,
+    if maps:
+        # per-pixel shine (the steering wheel's grips: each tow of the carbon its own, the rubber's dimples matte; the
+        # user): AC's multi-map shader, txMaps' red the specular, green the gloss, blue the reflection, over a normal map
+        shader = "ksPerPixelMultiMap"
+        props = [("ksAmbient", 0.45), ("ksDiffuse", 0.55), ("ksSpecular", 0.55), ("ksSpecularEXP", 70.0),
+                 ("ksEmissive", 0.0), ("ksAlphaRef", 0.0), ("fresnelC", 0.03), ("fresnelEXP", 4.0),
+                 ("fresnelMaxLevel", 0.18), ("isAdditive", 0.0), ("useDetail", 0.0), ("detailUVMultiplier", 1.0),
+                 ("shadowBiasMult", 0.0)]
+        return kn5.Material(name, shader, 0, False, 0, [(n, float(v), zero2, zero3, zero4) for n, v in props],
+                            [("txDiffuse", 0, tex_name), ("txNormal", 1, maps[0]), ("txMaps", 2, maps[1]),
+                             ("txDetail", 3, maps[2])])
+    # see-through parts (clear plastic): alpha blended, the texture's alpha the opacity
+    return kn5.Material(name, shader, 1 if spec.get("alpha", 1.0) < 1.0 else 0, False, 0,
                         [(n, float(v), zero2, zero3, zero4) for n, v in props],
                         [("txDiffuse", 0, tex_name)])
 
@@ -242,7 +604,7 @@ def build_kn5(nodes, baked, y_cog, tex_dir, root_name):
             return fn
         fn = "c_%s.png" % mat
         if fn not in textures:
-            textures[fn] = color_png(spec.get("color", (0.5, 0.5, 0.5)))
+            textures[fn] = color_png(spec.get("color", (0.5, 0.5, 0.5)), spec.get("alpha", 1.0))
         return fn
 
     root = kn5.Node(root_name, 1, matrix=np.eye(4, dtype=np.float32))
@@ -302,10 +664,23 @@ def build_kn5(nodes, baked, y_cog, tex_dir, root_name):
         ac_nodes[name] = kn5.Node(name, 1, matrix=local.astype(np.float32))
     for name, n in ac_nodes.items():
         (ac_nodes[parents[name]].children if name in parents else root.children).append(n)
+    def maps_for(mat):
+        spec = MATERIALS.get(mat, {})
+        if not spec.get("ac_maps"):
+            return None
+        out = []
+        for fn in (spec["normal_map"], spec["ac_maps"]):
+            if fn not in textures:
+                textures[fn] = open(os.path.join(tex_dir, fn), "rb").read()
+            out.append(fn)
+        if "c_detail_white.png" not in textures:
+            textures["c_detail_white.png"] = color_png((1.0, 1.0, 1.0), 1.0)
+        return out + ["c_detail_white.png"]
+
     for b in baked:
         if b.material not in mats:
             mats[b.material] = len(k.materials)
-            k.materials.append(ac_material(b.material, tex_for(b.material)))
+            k.materials.append(ac_material(b.material, tex_for(b.material), maps_for(b.material)))
         pos = b.pos @ C.T
         nrm = b.nrm @ C.T
         uv = np.c_[b.uv[:, 0], -b.uv[:, 1]]
@@ -320,7 +695,8 @@ def build_kn5(nodes, baked, y_cog, tex_dir, root_name):
             mesh.verts = np.c_[p, n_, u, tg].astype(np.float32)
             mesh.indices = t.reshape(-1).astype(np.uint16)
             mesh.material_id = mats[b.material]
-            mesh.cast_shadows = True
+            mesh.cast_shadows = MATERIALS.get(b.material, {}).get("alpha", 1.0) >= 1.0
+            mesh.transparent = not mesh.cast_shadows
             ac_nodes.get(b.node, ac_nodes["BODY"]).children.append(mesh)
     k.root = root
     k.textures = list(textures.items())
@@ -334,9 +710,10 @@ def build_collider(hp, y_cog, protector):
     else:
         x0, x1 = lo[0] + 0.02, hi[0] - 0.02
         y0, y1 = lo[1] + 0.01, hi[1] - 0.01
-    # bottom at the rental's floor plate, so the plate is what grounds over a tall kerb (it stood 2 cm higher,
-    # and the plate sank into the kerb before the body touched)
-    z0, z1 = (FLOOR_Z if protector else 0.036) + hp["lift"], 0.30 + hp["lift"]
+    # the crash collider (against walls and other cars), from 9 cm off the ground to 40 cm, as GoKart 0.5c's: down at
+    # the floor plate it caught the track itself and the base of the tyre walls in a crash and threw the kart up or
+    # through the track (the user). The floor's own contact with the ground is colliders.ini's box.
+    z0, z1 = 0.09, 0.40
     # octagonal prism in plan view (cut corners) - AC needs a closed mesh
     c = 0.18
     plan = [(x0 + c, y0), (x1 - c, y0), (x1, y0 + c), (x1, y1 - c), (x1 - c, y1), (x0 + c, y1), (x0, y1 - c), (x0, y0 + c)]
@@ -413,6 +790,11 @@ def data_files(car_id, car, hp):
         return q + [0, 0, -y_cog]
 
     eyes = ac_model(eyes_kart)
+    # the ground collider: a thin box just under the floor plate and the frame rails (5 cm off the ground; the box's
+    # bottom 0.5 cm under them), so the chassis scrapes the track instead of sinking through it when a crash loads it
+    # past the tyres (there was none: in some crashes into the tyre walls the kart dropped through the track)
+    files["colliders.ini"] = ini([("COLLIDER_0", [("CENTRE", fmt(ac((0.0, 0.115, 0.065)))),
+                                                 ("SIZE", fmt((0.84, 0.04, 1.51))), ("GROUND_ENABLE", 1)])])
     files["car.ini"] = ini([
         # CSP extended physics: only then does CSP run the car physics script (data/script.lua: one gear, the
         # centrifugal clutch and its heat). With VERSION=1 the script was never loaded (custom_shaders_patch.log).
@@ -424,7 +806,10 @@ def data_files(car_id, car, hp):
         ("GRAPHICS", [("DRIVEREYES", fmt(eyes)), ("ONBOARD_EXPOSURE", 33), ("OUTBOARD_EXPOSURE", 31),
                       ("ON_BOARD_PITCH_ANGLE", -15), ("BUMPER_CAMERA_POS", fmt(ac_model((0, hp["y_front"] + 0.45, 0.30)))),
                       ("BONNET_CAMERA_POS", fmt(ac_model((0, hp["y_front"] - 0.1, 0.62)))), ("MIRROR_POSITION", fmt(eyes)),
-                      ("SHAKE_MUL", 2.0), ("USE_ANIMATED_SUSPENSIONS", 0), ("FUEL_LIGHT_MIN_LITERS", 1),
+                      ("SHAKE_MUL", 2.0), ("USE_ANIMATED_SUSPENSIONS", 0),
+                      # the low-fuel light, which AC's AI also pits at: its race planner fuels a short race to
+                      # ~1 l, and at 1 every AI kart headed for the pits from the grid (most never left it)
+                      ("FUEL_LIGHT_MIN_LITERS", 0.3),
                       ("BUMPER_CAMERA_PITCH", 0), ("BONNET_CAMERA_PITCH", 0), ("CHASE_CAMERA_PITCH", 0)]),
         ("CONTROLS", [("FFMULT", car["ffb"]), ("STEER_ASSIST", 0), ("STEER_LOCK", car["steer_lock"]),
                       ("STEER_RATIO", car["steer_ratio"]), ("LINEAR_STEER_ROD_RATIO", 0.0019)]),
@@ -443,9 +828,9 @@ def data_files(car_id, car, hp):
     l_per_h = rpm * gas * car["fuel_consumption"] / 1000 * 3600
     files["fuel_cons.ini"] = ini([("FUEL_EVAL", [("KM_PER_LITER", "%.1f" % (0.65 * car["limiter"] * 0.0195 / l_per_h))])])
 
-    # engine: power.lut holds torque after chain losses
-    eff = 0.92
-    files["power.lut"] = "\n".join("%d|%.2f" % (r, t * eff) for r, t in car["torque"]) + "\n"
+    # engine: power.lut holds the full-throttle torque after the chain's losses, with the governor closing the
+    # throttle (cars.governed_torque); LIMITER only backs the governor up
+    files["power.lut"] = "\n".join("%d|%.2f" % (r, t * car["chain_eff"]) for r, t in governed_torque(car)) + "\n"
     files["engine.ini"] = ini([
         ("HEADER", [("VERSION", 1), ("POWER_CURVE", "power.lut"), ("COAST_CURVE", "FROM_COAST_REF")]),
         ("ENGINE_DATA", [("ALTITUDE_SENSITIVITY", 0.1), ("INERTIA", car["engine_inertia"]),
@@ -454,7 +839,9 @@ def data_files(car_id, car, hp):
         ("DAMAGE", [("TURBO_BOOST_THRESHOLD", 10), ("TURBO_DAMAGE_K", 0),
                     ("RPM_THRESHOLD", car["limiter"] + 300), ("RPM_DAMAGE_K", 1)]),
     ])
-    opts = car["chain_options"]
+    # AC's setup starts on the first entry (last.ini FINAL_RATIO VALUE=0), not on drivetrain.ini's FINAL: with 22/65
+    # first the 9hp ran 2.954 and the governor held it at ~67 km/h. The car's own chain goes first.
+    opts = [tuple(car["chain"])] + [o for o in car["chain_options"] if tuple(o) != tuple(car["chain"])]
     files["final.rto"] = "\n".join("%d//%d|%.4f" % (a, b, b / a) for a, b in opts) + "\n"
     # Direct drive, as the real kart: one gear, no neutral, no reverse, and a centrifugal clutch with a temperature.
     # AC itself always has N and R (GEAR_R stays defined for it) and no clutch heat, so a Custom Shaders Patch car
@@ -462,19 +849,33 @@ def data_files(car_id, car, hp):
     # clutch with the same centrifugal clutch and thermal model as the BeamNG build (CLUTCH_SCRIPT). Without CSP the
     # script doesn't run: the forced autoclutch below engages between clutch_engage's rpm, no heat, N and R as before.
     lock = max(t for _, t in car["torque"]) * car["clutch_lock"]
+    brake0, brake1 = car.get("brake_clutch") or (2.0, 3.0)        # no interlock: a pedal never gets there
     files["script.lua"] = CLUTCH_SCRIPT % dict(lock=lock, rpm0=car["clutch_engage"][0], rpm1=car["clutch_engage"][1],
+                                               brake0=brake0, brake1=brake1, mass_kg=car["mass"] + 3,   # + wheel spin
+                                               cda=car["drag_area"], r_tyre=rr, steer_lock=car["steer_lock"],
+                                               wheel_lock=car["steer_lock"] / car["steer_ratio"], wheelbase=wb,
                                                **CLUTCH_THERMALS)
     files["drivetrain.ini"] = ini([
         ("HEADER", [("VERSION", 3)]),
         ("TRACTION", [("TYPE", "RWD")]),
         ("GEARS", [("COUNT", 1), ("GEAR_R", fmt(-1.0)), ("GEAR_1", 1.0), ("FINAL", fmt(ratio))]),
-        ("DIFFERENTIAL", [("POWER", 1.0), ("COAST", 1.0), ("PRELOAD", 2000)]),
+        # the solid axle: locked, but with a preload (the torque it holds before letting the wheels' speeds part) a
+        # real kart's inside rear coming off the ground at full lock lets go of. At 2000 Nm it was welded, and with
+        # the wheel turned a lot the kart couldn't pull away (on grass not at all); the GoKart mod's karts have ~100
+        ("DIFFERENTIAL", [("POWER", 1.0), ("COAST", 1.0), ("PRELOAD", 100)]),
         ("GEARBOX", [("CHANGE_UP_TIME", 100), ("CHANGE_DN_TIME", 100), ("AUTO_CUTOFF_TIME", 0),
                      ("SUPPORTS_SHIFTER", 0), ("VALID_SHIFT_RPM_WINDOW", 20000), ("CONTROLS_WINDOW_GAIN", 0.4),
                      ("INERTIA", 0.002)]),
-        ("CLUTCH", [("MAX_TORQUE", int(max(t for _, t in car["torque"]) * car["clutch_lock"]))]),
+        # AC's own clutch: only AI-driven cars and drivers without CSP use it (the script replaces it otherwise).
+        # The AI launches holding the engine ~100 rpm over AUTOCLUTCH MIN_RPM; with this at 21 Nm and the autoclutch
+        # closing over 2200-2800 that put ~3 Nm through, under 25 N at the tyres, and the front of the grid never
+        # moved (gas 0.14 at ~2300 rpm, the karts behind braking). 3x the engine's peak, closing by 2500 rpm.
+        ("CLUTCH", [("MAX_TORQUE", int(max(t for _, t in car["torque"]) * 3))]),
         ("AUTOCLUTCH", [("UPSHIFT_PROFILE", "NONE"), ("DOWNSHIFT_PROFILE", "NONE"), ("USE_ON_CHANGES", 0),
-                        ("MIN_RPM", car["clutch_engage"][0]), ("MAX_RPM", car["clutch_engage"][1]), ("FORCED_ON", 1)]),
+                        # the centrifugal clutch's bite, closed 300 rpm on. The AI used to wait at the bite on ~11-14%
+                        # throttle and never move; the script now gives it 70% at a standstill (CLUTCH_SCRIPT). With
+                        # the bite moved down to idle + 100 it started, but slipped at ~1700 rpm, half the power
+                        ("MIN_RPM", car["clutch_engage"][0]), ("MAX_RPM", car["clutch_engage"][0] + 300), ("FORCED_ON", 1)]),
         ("AUTOBLIP", [("ELECTRONIC", 0), ("POINT_0", 10), ("POINT_1", 150), ("POINT_2", 180), ("LEVEL", 0.0)]),
         ("DOWNSHIFT_PROTECTION", [("ACTIVE", 0)]),
     ])
@@ -542,7 +943,9 @@ def data_files(car_id, car, hp):
                 ("ANGULAR_INERTIA", 0.10 if axle == "f" else 0.16), ("DAMP", 600), ("RATE", 70000 if axle == "f" else 85000),
                 ("DY0", fmt(1.62 * g)), ("DY1", -0.045), ("DX0", fmt(1.60 * g)), ("DX1", -0.025),
                 ("WEAR_CURVE", "wear.lut"), ("SPEED_SENSITIVITY", 0.0045), ("RELAXATION_LENGTH", 0.035),
-                ("ROLLING_RESISTANCE_0", 8), ("ROLLING_RESISTANCE_1", 0.0009), ("ROLLING_RESISTANCE_SLIP", 500),
+                # rolling resistance: AC_RR0_PER_CRR turns the coefficient into AC's figure
+                ("ROLLING_RESISTANCE_0", round(car["rolling_crr"] * AC_RR0_PER_CRR, 1)), ("ROLLING_RESISTANCE_1", 0.0009),
+                ("ROLLING_RESISTANCE_SLIP", 500),
                 ("FLEX", 0.0006), ("CAMBER_GAIN", 0.04), ("DCAMBER_0", 1.2), ("DCAMBER_1", -12),
                 ("FRICTION_LIMIT_ANGLE", 7.5), ("XMU", 0.28), ("PRESSURE_STATIC", 12), ("PRESSURE_SPRING_GAIN", 1500),
                 ("PRESSURE_FLEX_GAIN", 1.3), ("PRESSURE_RR_GAIN", 1.1), ("PRESSURE_D_GAIN", 0.006),
@@ -566,15 +969,18 @@ def data_files(car_id, car, hp):
     files["brakes.ini"] = ini([("HEADER", [("VERSION", 1)]),
                                ("DATA", [("MAX_TORQUE", car["brake_torque"]), ("FRONT_SHARE", car["brake_front_share"]),
                                          ("HANDBRAKE_TORQUE", 0), ("COCKPIT_ADJUSTABLE", 0), ("ADJUST_STEP", 0)])])
+    # air drag: one wing of the kart's frontal area (1 m chord) at the Cd that gives its drag area. AC's slipstream
+    # works off the car's drag, so the kart behind gains more of it
+    cd = car["drag_area"] / car["frontal_area"]
     files["aero.ini"] = ini([("HEADER", [("VERSION", 2)]),
-                             ("WING_0", [("NAME", "BODY"), ("CHORD", 1.0), ("SPAN", 0.55), ("POSITION", "0,0.2,0"),
+                             ("WING_0", [("NAME", "BODY"), ("CHORD", 1.0), ("SPAN", fmt(car["frontal_area"])), ("POSITION", "0,0.2,0"),
                                          ("LUT_AOA_CL", "aero_cl.lut"), ("LUT_GH_CL", ""), ("CL_GAIN", 0),
                                          ("LUT_AOA_CD", "aero_cd.lut"), ("LUT_GH_CD", ""), ("CD_GAIN", 1), ("ANGLE", 0),
                                          ("ZONE_FRONT_CL", 0), ("ZONE_FRONT_CD", 0), ("ZONE_REAR_CL", 0),
                                          ("ZONE_REAR_CD", 0), ("ZONE_LEFT_CL", 0), ("ZONE_LEFT_CD", 0),
                                          ("ZONE_RIGHT_CL", 0), ("ZONE_RIGHT_CD", 0)])])
     files["aero_cl.lut"] = "-180|0\n0|0\n180|0\n"
-    files["aero_cd.lut"] = "-180|0.85\n0|0.85\n180|0.85\n"
+    files["aero_cd.lut"] = "-180|%.3f\n0|%.3f\n180|%.3f\n" % (cd, cd, cd)
 
     files["setup.ini"] = ini([
         ("DISPLAY_METHOD", [("SHOW_CLICKS", 0)]),
@@ -591,10 +997,18 @@ def data_files(car_id, car, hp):
     files["electronics.ini"] = ini([("ABS", [("SLIP_RATIO_LIMIT", 0.1), ("CURVE", ""), ("PRESENT", 0), ("ACTIVE", 0), ("RATE_HZ", 100)]),
                                     ("TRACTION_CONTROL", [("SLIP_RATIO_LIMIT", 0.1), ("CURVE", ""), ("PRESENT", 0), ("ACTIVE", 0),
                                                           ("RATE_HZ", 100), ("MIN_SPEED_KMH", 20)])])
-    files["ai.ini"] = ini([("HEADER", [("VERSION", 3)]), ("GEARS", [("UP", car["limiter"] + 1000), ("DOWN", 0)]),
-                           ("LOOKAHEAD", [("BASE", 12), ("SPEED_GAIN", 0.9), ("GAS_BRAKE_LOOKAHEAD", 2)]),
-                           ("STEER", [("STEER_GAIN", 1.2)]),
-                           ("PEDALS", [("GASGAIN", 2.0), ("BRAKE_HINT", 0.95), ("TRAIL_HINT", 0.6)])])
+    # GEARS UP: the AI also goes from neutral into first at this rpm. Above the governor (limiter + 1000) it never
+    # got there and sat in neutral at 4000 rpm; just past the clutch's lock it does, and there's no second gear.
+    files["ai.ini"] = ini([("HEADER", [("VERSION", 3)]), ("GEARS", [("UP", car["clutch_engage"][1] + 200), ("DOWN", 0)]),
+                           # how far ahead the AI aims (m, plus m per m/s): 12 + 0.9 at first; 25 + 1.2 (the GoKart
+                           # mod's) cut Velopark's north hairpin onto its inside kerb; 18 + 1.0 between
+                           ("LOOKAHEAD", [("BASE", 18), ("SPEED_GAIN", 1.0), ("GAS_BRAKE_LOOKAHEAD", 3)]),
+                           # STEER_GAIN: at 1.2 (the GoKart mod's, a 232 kg kart) the AI's steering hunted side to side through
+                           # Velopark's S at 63 km/h (+0.6 / -0.6 every 0.1 s) and left the track; this kart is lighter
+                           ("STEER", [("STEER_GAIN", 0.8)]),
+                           # BRAKE_HINT: how much of its braking the AI counts on. The rental has one weak rear
+                           # brake, and at 0.95, then 0.8, a grid of AI karts piled into Monza's first corner
+                           ("PEDALS", [("GASGAIN", 2.0), ("BRAKE_HINT", 0.65), ("TRAIL_HINT", 0.6)])])
     files["lods.ini"] = ini([("LOD_%d" % i, [("FILE", car_id + suffix + ".kn5"), ("IN", lo), ("OUT", hi)])
                              for i, (suffix, lo, hi, _) in enumerate(AC_LODS)])
     files["ambient_shadows.ini"] = ini([("SETTINGS", [("WIDTH", fmt(float(hp["bbox"][1][0] - hp["bbox"][0][0]) / 2 + 0.05)),
@@ -702,6 +1116,29 @@ def driver_posture(hp, sw_pts, out_knh, out_ksanim, y_cog, steer_lock):
 # and feet stay still.
 
 
+# visual damage (CSP's deforming bonnets, applied to the plastics): the nose crumples with the damage AC gives the front,
+# the rear cover with the rear's, full at a 35 km/h hit; the bulge and the pushed-in end about half a car bonnet's (the
+# pieces are a kart's, ~1.2 m across). Each is a node of its own in the kn5 (kart_model.DAMAGE_GROUPS).
+DEFORMING = "".join("""
+[%s]
+; %s
+NAME = %s
+MAX_DAMAGE = 35
+OFFSET_Y_MIDDLE = 0.025
+OFFSET_Y_END = 0.012
+OFFSET_Z_END = 0.035
+BULGING_EXTRA = 0.0
+BULGING_EXPONENT = 2.0
+NOISE_Y_AMPLITUDE = -0.10
+NOISE_Z_AMPLITUDE = 0.12
+NOISE_Y_FREQUENCY = 7.0
+NOISE_Z_FREQUENCY = 7.0
+Z_FACTOR = 2.5
+Z_BIAS = 0.0
+""" % (sec, what, node) for sec, what, node in (("DEFORMING_HOOD", "the nose, with front damage", "PART_NOSE"),
+                                                ("DEFORMING_REAR", "the rear cover, with rear damage", "PART_REAR_COVER")))
+
+
 def csp_pedals(out, knh_path):
     """extension/ext_config.ini + pedals.lua: pedals and feet follow the throttle and brake (CSP)."""
     names, local, parent, _ = ac_driver.read_knh(knh_path)
@@ -717,8 +1154,8 @@ def csp_pedals(out, knh_path):
     open(os.path.join(ext, "ext_config.ini"), "w", newline="\r\n").write(
         "[SCRIPT_0]\n; pedals and the driver's feet follow the throttle and brake\nSCRIPT = pedals.lua\n\n"
         "[AUDIO_VOLUME]\n; open kart: the cockpit plays the exterior events (sfx/GUIDs.txt), the engine a little louder\n"
-        "; there, the driver sitting right beside it\nENGINE_INT = %.2f\n" % ONBOARD_ENGINE_VOLUME)
-    v = lambda a: "vec3(%.5f, %.5f, %.5f)" % tuple(a)                     # noqa: E731
+        "; there, the driver sitting right beside it\nENGINE_INT = %.2f\n" % ONBOARD_ENGINE_VOLUME + DEFORMING)
+    v = lambda a:"vec3(%.5f, %.5f, %.5f)" % tuple(a)                     # noqa: E731
     open(os.path.join(ext, "pedals.lua"), "w", newline="\n").write("""-- Pedals and the driver's feet follow the throttle and brake.
 -- Original AC doesn't animate pedals or feet; this Custom Shaders Patch car script turns the pedal nodes (at
 -- their pivots, axes square to the car) and the driver's ankles by the same angle, so the soles stay on the

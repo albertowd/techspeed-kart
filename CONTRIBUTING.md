@@ -92,6 +92,12 @@ expect:
 - Every object hangs from an empty named after a game node: `BODY`, `STEER_HR` (the steering wheel, turning about its
   Z axis), `WHEEL_LF`, `WHEEL_RF`, `WHEEL_LR`, `WHEEL_RR` (everything under them spins with the wheel) and `SUSP_LF`,
   `SUSP_RF` (the front spindles, which steer).
+- The pieces a crash damages hang from empties of their own under `BODY`, with no offset (`kart_model.DAMAGE_GROUPS`):
+  `PART_NOSE`, `PART_FRONT_PANEL`, `PART_POD_L`, `PART_POD_R`, `PART_REAR_COVER`, `PART_SEAT` (the shell; its frame
+  stays on `BODY`), `PART_ENGINE`, and the protector cut where its sections are bolted together:
+  `PART_PROTECTOR_FRONT`, `_LEFT`, `_RIGHT` and `_REAR`. Each is its own set of meshes in every game (in BeamNG.drive
+  its own flexbody, on the plastic bodywork's nodes or the frame's), ready for a damage model. A new part joins a group
+  by the start of its name.
 - Material names are the keys of `tools/materials.py`; add a new material there.
 - Wheel positions and tyre sizes for the physics are measured from the `WHEEL_` empties and the `tyre` meshes.
 - Modifiers are applied when building. Axes: x right, y forward, z up, origin on the ground halfway between the axles.
@@ -140,6 +146,34 @@ seat, spindles that steer about the kingpins, a centrifugal clutch (with BeamNG'
 and no gearbox device, and the plastic bodywork as its own light, softly mounted part, so only it shakes. The driver
 camera isn't treated as inside a cabin, so the onboard sound isn't muffled.
 
+`tools/export_evo.py` (run on its own, not by `build_all.py` yet) is the first stage of an Assetto Corsa EVO version:
+it writes `build/evo/<car>/` for the AC EVO SDK's car editor, one EVO car per kart version with the three engines as
+its mechanical presets. The FBX files follow Kunos' AC EVO Car Modding Pipeline (v1; a copy is at
+[docs.assetto.cn/en/evo](https://docs.assetto.cn/en/evo/car/)): the exterior in five LOD stages on `CAR_BODY` >
+`HUB_xx` > `SUSP_xx`/`DISC_xx`/`WHEEL_xx`/`TYRE_xx`, the interior (`COCKPIT_HR` > `STEER_BASE`, `PEDAL_ACCEL`,
+`PEDAL_BRAKE`), the rims, blurred rims and tyres at the origin, the textures as `EXT_*_C/_R/_M.png`, and the physics
+figures and the torque curves as the editor imports them. The editor does the rest by hand (materials' shaders,
+physics assets, presets, the `.kspkg`); the `README.md` written with the files lists the steps. Nothing of it has been
+through the editor yet.
+
+`tools/export_lfs.py` (also on its own) is the first stage of a Live for Speed version: it writes
+`build/lfs/<variant>/` for the LFS Editor and copies the OBJ files to the LFS Editor's `data\obj` folder (`D:\LFS_EDITOR`; `--no-install` skips
+that). The modeller imports an OBJ's points and triangles only (Z up, +Y forward, metres), up to 32768 vertices a
+file, so the kart goes over in parts: LOD1 the body (reduced to AC's LOD B when the full one is over the limit),
+LOD2 a light copy for shadows and distance (under 8192 triangles), LOD3 a closed collision box (28 triangles; LFS
+allows 42), and the steering wheel subobject flat in its own frame. LFS makes the wheels and the driver itself.
+`spec.json` has every figure the vehicle editor asks for, per engine, from `cars.py`: the class (kart, rigid
+suspension, no open differential), the wheels as the editor sets them, the engine page (peak torque and power with
+their rpm; LFS draws its curve from those), the gearing, brakes, drag and fuel. Nothing of it has been through the
+editor yet.
+
+`tools/export_rf2.py` (on its own; `--install` copies it to rF2's `ModDev/Vehicles`) is the first stage of an
+rFactor 2 version: a vehicle folder for Mod Mode with the kart's meshes as GMT files, written by `tools/gmt.py`. The
+GMT format isn't documented and no open-source writer existed: `gmt.py`'s docstring has the layout, worked out from
+Studio 397's SkipBarber sample (`ModDev/Vehicles/SkipBarber/maps`) and checked by reading a sample, writing it again
+and comparing every field. rF2 is Y-up, +X left, +Z back, triangles clockwise. The physics aren't made yet: the
+`.veh` files point at the SkipBarber's.
+
 ## Checks and photo tools
 
 - `tools/dev/bng_step_check.py`: the BeamNG chassis' stability (every build should report `OK` for both).
@@ -153,6 +187,12 @@ camera isn't treated as inside a cabin, so the onboard sound isn't muffled.
   each group's silhouette over the photo, the most reliable way to compare shapes.
 - `tools/dev/lod_check.py <variant>`: the four AC LODs side by side with their triangle counts
   (`build/renders/<variant>_lods.jpg`); look at it after changing `AC_LODS` or a part's modifiers.
+- `tools/dev/photo_reflections.py`: a photo with the paint filtered out, leaving only the reflections, which trace the
+  bodywork's bends and creases (the livery's shapes mislead).
+- `tools/dev/photo_paint.py [variant]`: traces the v2's nose and front panel paint off the studio front photo onto the
+  model (each point of the part projected through the photo's fitted camera, its colour sorted into the livery's) and
+  writes `source/paint/<variant>_<part>.png`, which `textures.py` lays under the logos, the text and the number plate.
+  Run it again after changing the nose's or the panel's shape.
 - `tools/dev/photo_triangulate.py`: a point's position from its pixels in two or more of those photos;
   `tools/dev/photo_unproject.py`: where a pixel lands on a known plane.
 

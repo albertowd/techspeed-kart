@@ -43,7 +43,7 @@ def main():
         sp = surface_points(seat.mesh)
         print(variant)
         for p in sc.parts:
-            if p.node != "BODY" or not any(k in p.name for k in NEAR):
+            if not kart_model.on_body(p.node) or not any(k in p.name for k in NEAR):
                 continue
             q = surface_points(p.mesh)
             lo, hi = q.min(0) - 0.1, q.max(0) + 0.1

@@ -11,6 +11,7 @@ MATERIALS = {
     "seat":             dict(color=(0.02, 0.02, 0.022), metal=0.0, rough=0.2),
     "fuel_hose":        dict(color=(0.80, 0.82, 0.78), metal=0.0, rough=0.15),   # clear fuel line
     "fuel_hose_yellow": dict(color=(0.80, 0.70, 0.20), metal=0.0, rough=0.2),    # aged fuel lines on the engine
+    "clear_plastic":    dict(color=(0.88, 0.91, 0.93), metal=0.0, rough=0.04, alpha=0.18),   # clear polycarbonate
     "tank_plastic":     dict(color=(0.85, 0.86, 0.84), metal=0.0, rough=0.45),
     "carbon":           dict(color=(1, 1, 1), metal=0.0, rough=0.2, texture="carbon.png"),
     # frame
@@ -26,6 +27,8 @@ MATERIALS = {
     "sprocket":         dict(color=(0.80, 0.58, 0.18), metal=1.0, rough=0.3),
     "chain":            dict(color=(0.30, 0.28, 0.25), metal=1.0, rough=0.5),
     "exhaust":          dict(color=(0.78, 0.78, 0.76), metal=1.0, rough=0.35),
+    "chrome":           dict(color=(0.95, 0.95, 0.96), metal=0.8, rough=0.15),   # the twin exhaust tips (some diffuse: full
+                                                                                 # metal showed only the dark cover round them)
     # wheels
     "tyre":             dict(color=(1, 1, 1), metal=0.0, rough=0.8, texture="tyre.png"),
     "rim_black":        dict(color=(0.03, 0.03, 0.035), metal=0.7, rough=0.35),
@@ -33,6 +36,15 @@ MATERIALS = {
                                                                                  # face only showed the dark protector
     # steering wheel
     "grip_black":       dict(color=(0.03, 0.03, 0.03), metal=0.0, rough=0.9),
+    # the rental steering wheel's grip (515417588): pebbled rubber on the sides, matte carbon twill top and bottom,
+    # both tiled in metres along the rim (kart_model._sw_grip_uv)
+    # (their roughness, normal and AC maps beside them: textures._surface_maps)
+    "grip_dimple":      dict(color=(1, 1, 1), metal=0.0, rough=0.7, texture="grip_dimple.png",
+                             rough_map="grip_dimple_rough.png", normal_map="grip_dimple_nrm.png",
+                             ac_maps="grip_dimple_maps.png"),
+    "grip_carbon":      dict(color=(1, 1, 1), metal=0.0, rough=0.45, texture="grip_carbon.png",
+                             rough_map="grip_carbon_rough.png", normal_map="grip_carbon_nrm.png",
+                             ac_maps="grip_carbon_maps.png"),
     "grip_red":         dict(color=(0.65, 0.03, 0.03), metal=0.0, rough=0.8),
     "pod_stripe":       dict(color=(1, 1, 1), metal=0.0, rough=0.25, texture="pod_stripe.png"),
     "pedal_plate":      dict(color=(1, 1, 1), metal=0.3, rough=0.5, texture="pedal_plate.png"),

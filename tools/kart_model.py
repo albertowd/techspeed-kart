@@ -61,7 +61,14 @@ RENTAL_SPROCKET_X = 0.33     # rental chain line, between the inner rail and the
 RENTAL_POD_R_REAR = 0.07     # the rental's right sidepod stops ahead of the engine
 RECOIL_Z = 0.165             # rental Honda recoil starter (crank) height over the frame: ~0.19 m off the ground
 RECOIL_R = 0.098             # recoil starter cover radius: ~0.19 m across in side-right.jpg
-RECOIL_CLEAR = 0.115         # radius the right pod's lower edge keeps clear of round it
+# the red fan housing's outline round the crank (y ahead, z up; m), from Honda's recoil-side drawing
+# (honda-gx390-dimensions.png) and the studio side shot: ~11 cm ahead of the crank (just past the recoil cover), ~15 cm
+# over it with a flat top where the (here absent) tank sits, over the cylinder's outer side behind, and down round the
+# flywheel to the base. (It reached 14 cm ahead and 17 cm up: 3 cm taller and longer than the photos', through the
+# right pod.)
+GX_SHROUD = [(0.085, -0.100), (0.106, -0.068), (0.113, -0.020), (0.112, 0.040), (0.100, 0.092), (0.066, 0.130),
+             (0.015, 0.146), (-0.060, 0.148), (-0.118, 0.140), (-0.152, 0.105), (-0.162, 0.040), (-0.152, -0.040),
+             (-0.118, -0.088), (-0.060, -0.106), (0.020, -0.110)]
 # the Techspeed rental's seat is nearly centred (the studio rear shot: its middle ~3 cm left of the kart's; the
 # older karts had it well over to the left, -0.07, which this one was first modelled after)
 SEAT_OFFSET_X = -0.030      # clear of the engine cover's skirt (tools/dev/check_clearance.py)
@@ -69,7 +76,8 @@ SEAT_YAW_DEG = 2.0          # seat turned a little towards the centre / steering
 # the driver's eyes (cockpit camera), measured on AC's driver_80 fitted in the seat (export_ac): over the seat's
 # centre line, ~9 cm behind the visor's front; from the steering wheel's centre (world): back, and off the
 # ground (it was on the kart's centre line 40 cm behind the wheel, inside the visor, and looked 8 deg down)
-DRIVER_EYE_X, DRIVER_EYE_BACK, DRIVER_EYE_Z = SEAT_OFFSET_X + 0.003, 0.46, 0.83
+# (the eyes stayed put when the wheel moved 6.5 cm back towards the driver: 0.46 before)
+DRIVER_EYE_X, DRIVER_EYE_BACK, DRIVER_EYE_Z = SEAT_OFFSET_X + 0.003, 0.395, 0.83
 
 # Rental steel protector v2, plan view of the two stacked tubes (x half-width, y; front +y). The tubes keep
 # PROTECTOR_GAP (surface to surface) from the bodywork and wheels all round: the nose in front, the front
@@ -176,12 +184,14 @@ RADIATOR_X, RADIATOR_Y = -0.31, -0.43
 # centre, so the rods rise a little outwards and pass over the front axle's diagonal tubes (at 0.105 they
 # ran through them). Shared with the BeamNG exporter.
 STEER_ARM_END = (0.39, 0.47, 0.13)
-# steering column: wheel centre and the column's lower bearing on the floor. The side photos put the
-# column at ~50 deg from horizontal (the wheel's face ~40 deg, square to it) and its foot just ahead of the
-# kingpin line; it was 58 deg with the wheel lying back at 32. The column plate (tie rod inner ends) sits
-# on the column's foot. Shared with the BeamNG exporter (the steering rack nodes).
-SW_CENTER = (0.0, 0.25, 0.455)
-COL_BASE = (0.0, 0.565, 0.075)
+# steering column: wheel centre and the column's lower bearing on the floor. The studio side shot (the column, the
+# wheel's rim and the panel's bracket outlined over it) puts the column at ~52 deg from horizontal, the wheel square to
+# it, centred ~0.225 m ahead of the middle (real) and 0.50 m off the ground, the column's foot just behind the
+# kingpin line: the whole column was 6.5 cm too far forward and the wheel 2.5 cm low (drawn (0.25, 0.455), foot at
+# 0.565). The column plate (tie rod inner ends) sits on the column's foot. Shared with the BeamNG exporter (the
+# steering rack nodes).
+SW_CENTER = (0.0, 0.188, 0.48)
+COL_BASE = (0.0, 0.505, 0.075)
 COL_PLATE_Z = COL_BASE[2] + 0.012
 # Rental pedals (pedals-brake-master.jpg): tall 'TECH' plates in tube loops, nearly upright, pivoting on a
 # bracket on top of the front frame rails, their tops up at the nose's inner edge; the loops ~0.18 m off the
@@ -741,7 +751,125 @@ def build(variant):
 
     sc.info["steer_lock_deg"] = 100
     _stretch(sc)
+    _damage_groups(sc)
     return sc
+
+
+# ------------------------------------------------------------------- damage groups
+# The pieces a crash damages, bends or knocks off, each on its own node under BODY (an empty with no offset, so the
+# parts keep their coordinates): every game gets them as separate meshes, ready for a damage model. A part goes to
+# the first group with a prefix of its name; the rest (frame, floor, steering, pedals, seat frame) stays on BODY.
+DAMAGE_GROUPS = (
+    ("PART_NOSE", ("nose",)),
+    ("PART_FRONT_PANEL", ("front_panel",)),
+    ("PART_POD_L", ("sidepod_L", "pod_top_L", "pod_inner_L", "pod_louvres_L", "pod_caps_L", "fuel_cap", "fuel_vent")),
+    ("PART_POD_R", ("sidepod_R", "pod_top_R", "pod_inner_R", "pod_louvres_R", "pod_caps_R", "engine_cover")),
+    ("PART_REAR_COVER", ("rear_cover", "rear_plate", "rear_bumper")),
+    ("PART_SEAT", ("seat", "seat_rim", "seat_bolts")),          # the shell; its frame and struts are the chassis'
+    ("PART_ENGINE", ("engine_", "carb", "fuel_pump", "fuel_lines_engine", "governor_linkage", "throttle_cable",
+                     "air_cleaner", "air_filter", "airbox", "intake_hose", "exhaust", "muffler", "silencer", "clutch",
+                     "sprocket_engine", "chain", "radiator", "coolant_hoses")),
+)
+EXACT_GROUP_NAMES = {"seat", "seat_rim", "seat_bolts"}         # whole names, not prefixes (seat_frame stays on BODY)
+# The protector comes apart where its sections are bolted together (_protector's splice plates): the front, beside the
+# front wheels (0.61 m ahead of the middle); each side; the rear, between the plates 0.45 m out on the rear line.
+PROTECTOR_GROUPS = ("PART_PROTECTOR_FRONT", "PART_PROTECTOR_LEFT", "PART_PROTECTOR_RIGHT", "PART_PROTECTOR_REAR")
+
+
+def _protector_section(c):
+    x, y = c[0], c[1]
+    if y > 0.61:
+        return PROTECTOR_GROUPS[0]
+    if y < -0.62 and abs(x) < 0.45:
+        return PROTECTOR_GROUPS[3]
+    return PROTECTOR_GROUPS[1] if x < 0 else PROTECTOR_GROUPS[2]
+
+
+def _components(mesh):
+    """The connected pieces of a mesh: a piece number per face (faces sharing a vertex are one piece)."""
+    parent = list(range(len(mesh.verts)))
+
+    def find(a):
+        while parent[a] != a:
+            parent[a] = parent[parent[a]]
+            a = parent[a]
+        return a
+
+    for f in mesh.faces:
+        r = find(f[0])
+        for v in f[1:]:
+            rv = find(v)
+            if rv != r:
+                parent[rv] = r
+    return [find(f[0]) for f in mesh.faces]
+
+
+def _sub_mesh(mesh, keep):
+    """The faces whose index is in keep, as a mesh of their own."""
+    keep = sorted(keep)
+    used = sorted({v for i in keep for v in mesh.faces[i]})
+    remap = {v: k for k, v in enumerate(used)}
+    out = mesh.copy()
+    out.verts = mesh.verts[used]
+    out.faces = [tuple(remap[v] for v in mesh.faces[i]) for i in keep]
+    if mesh.uvs is not None:
+        out.uvs = [mesh.uvs[i] for i in keep]
+    ends = getattr(mesh, "_ends", None)          # tube ends a check (tools/dev/check_tube_ends.py) recorded: the ones here
+    if ends:
+        lo, hi = out.verts.min(0) - 0.01, out.verts.max(0) + 0.01
+        out._ends = [e for e in ends if any(np.all((np.asarray(q) > lo) & (np.asarray(q) < hi)) for q in e[:2])]
+    return out
+
+
+def _split_protector(part):
+    """A protector part cut into its sections: a part made of separate pieces (posts, hoops, bolts) piece by piece, by
+    where each piece's middle is; one continuous tube or band face by face (cut at the section's ends)."""
+    v = part.mesh.verts
+    comp = _components(part.mesh)
+    centre = [v[list(f)].mean(0) for f in part.mesh.faces]
+    if len(set(comp)) > 1:
+        mid = {}
+        for c, p in zip(comp, centre):
+            mid.setdefault(c, []).append(p)
+        label = [_protector_section(np.mean(mid[c], 0)) for c in comp]
+    else:
+        label = [_protector_section(p) for p in centre]
+    out = []
+    for g in PROTECTOR_GROUPS:
+        keep = [i for i, lb in enumerate(label) if lb == g]
+        if keep:
+            out.append(Part("%s_%s" % (part.name, g[len("PART_PROTECTOR_"):].lower()), g, part.material,
+                            _sub_mesh(part.mesh, keep), part.hidden))
+    return out
+
+
+def _damage_groups(sc):
+    """Moves the bodywork, seat, engine and protector parts onto their damage group nodes (DAMAGE_GROUPS)."""
+    parts, used = [], set()
+    for part in sc.parts:
+        if part.node != "BODY":
+            parts.append(part)
+            continue
+        if part.name.startswith("protector"):
+            pieces = _split_protector(part)
+            used.update(p.node for p in pieces)
+            parts += pieces
+            continue
+        for group, prefixes in DAMAGE_GROUPS:
+            if any(part.name == p if p in EXACT_GROUP_NAMES else part.name.startswith(p) for p in prefixes):
+                part.node = group
+                used.add(group)
+                break
+        parts.append(part)
+    sc.parts = parts
+    for group in [g for g, _ in DAMAGE_GROUPS] + list(PROTECTOR_GROUPS):
+        if group in used:
+            sc.node(group, "BODY")
+
+
+def on_body(node):
+    """True for the nodes that are BODY's coordinates: BODY itself and the damage groups hanging on it."""
+    return node == "BODY" or node.startswith("PART_")
 
 
 # ------------------------------------------------------------------- front axle and steering
@@ -948,14 +1076,23 @@ def _steering_wheel(sc, style):
 
 # rental steering wheel (steering-wheel.jpg, seat-cockpit.jpg), in the wheel's own frame: +y to the top, +z
 # towards the driver, centre on the column. A rounded rectangle ~0.31 x 0.25 m on the grip's centre line,
-# flat across the top and bottom and a little narrower at the bottom; a thick oval suede grip in four pieces
-# split by black collars at the corners, a moulded block where the top spoke meets it; one flat black plate
+# flat across the top and bottom and a little narrower at the bottom; a thick oval grip, carbon on the straight top
+# and bottom, pebbled rubber round the sides, a carbon tab where the top spoke meets it; one flat black plate
 # with a spoke straight up and two to the lower sides, drilled through along each spoke, three aluminium
 # bolts in a triangle at the hub. (It was a thin round ring of 48 segments with the spokes upside down.)
 SW_HALF = (0.155, 0.132)          # rim centre line half width (at the sides' widest) / height
 SW_GRIP = (0.0175, 0.0135)        # grip section half sizes: in the wheel's plane / along the column
-SW_SPOKES = ((90, 2), (207, 3), (333, 3))      # spoke angle (deg from +x) and its lightening holes
-SW_TOP, SW_BOTTOM = 0.70, 0.52    # the straight top and bottom grips' half lengths, as fractions of SW_HALF[0]
+SW_SPOKES = ((90, 2), (207, 2), (333, 2))      # spoke angle (deg from +x) and its lightening holes: two each, the
+                                                # inner one the bigger (515417588; the lower ones had three)
+SW_TOP, SW_BOTTOM = 0.58, 0.58    # the straight top and bottom's half lengths, as fractions of SW_HALF[0]: the same
+                                  # (the user: the bottom only looks shorter, its carbon being shorter), and short, the
+                                  # sides curving round more (they were 0.70; the bottom 0.52 before that)
+SW_TOP_CARBON = 0.57              # the top carbon's half length, into the corners (0.088 m; 0.084 ended square on
+                                  # the straight)
+SW_BOTTOM_CARBON = 0.50           # the bottom's carbon, ending where the straight does: the rubber leaves it square
+SW_HOLES = (0.0115, 0.0065)        # the spokes' lightening holes' radii: the big one nearer the middle, the small one by
+                                  # the rim
+SW_CORE = 1.0                     # the carbon wraps' section to the rubber's: the same (the user; it was 0.9)
 
 
 def _sw_path(k=160):
@@ -972,7 +1109,7 @@ def _sw_path(k=160):
     ys = np.linspace(b, -b, 40)
     side = [(a * math.sqrt(max(0.0, 1 - ((y - y0) / c) ** 2)), y, 0.0) for y in ys]
     loop = [(0.0, b, 0.0)] + side + [(0.0, -b, 0.0)] + [(-x, y, z) for x, y, z in reversed(side)] + [(0.0, b, 0.0)]
-    pts = ml.fillet(loop, 0.028, steps=8)[:-1, :2]
+    pts = ml.fillet(loop, 0.036, steps=8)[:-1, :2]          # (corners 2.8 cm: tighter)
     seg = np.linalg.norm(np.diff(np.vstack([pts, pts[:1]]), axis=0), axis=1)
     s_len = np.r_[0, np.cumsum(seg)]
     # start at +x (the right side's widest point) and run counter-clockwise (up first)
@@ -996,20 +1133,35 @@ def _newell(p):
     return n
 
 
-def _sw_sweep(path, half, closed, n_sec=24, expo=2.4):
+def _sw_sweep(path, half, closed, n_sec=24, expo=2.4, scale=None, end_tangents=None, end_blend=0.02):
     """Oval section swept along a path in the wheel's plane (counter-clockwise): the section's first axis in
-    the plane, out from the wheel's centre, the second along the column."""
+    the plane, out from the wheel's centre, the second along the column; scale (one per point) sizes it along.
+    end_tangents (open paths): the normals of the planes the two ends are cut in, the sections turning to them over
+    the last end_blend metres at each end (turned at the end ring alone, a slanted cut folded the next one into it)."""
     m = len(path)
     tang = np.roll(path, -1, 0) - np.roll(path, 1, 0)
     if not closed:
         tang[0], tang[-1] = path[1] - path[0], path[-1] - path[-2]
     tang /= np.linalg.norm(tang, axis=1)[:, None]
+    true_tang = tang.copy()
+    if not closed and end_tangents is not None:
+        d = np.r_[0, np.cumsum(np.linalg.norm(np.diff(path, axis=0), axis=1))]
+        for k_, (dist, tn) in enumerate(((d, end_tangents[0]), (d[-1] - d, end_tangents[1]))):
+            tn = np.asarray(tn, float) / np.linalg.norm(tn)
+            w = np.clip(dist / end_blend, 0, 1)[:, None]
+            w = w * w * (3 - 2 * w)
+            tang = (1 - w) * tn + w * tang
+            tang /= np.linalg.norm(tang, axis=1)[:, None]
     out = np.c_[tang[:, 1], -tang[:, 0], np.zeros(m)]          # clockwise of a ccw tangent: outwards
+    # a section turned off square to the path (a slanted end) widened across it to keep the tube's true thickness
+    # (it pinched in towards the cut)
+    out /= np.clip(np.sum(tang * true_tang, axis=1), 0.5, 1.0)[:, None]
     zz = np.array([0, 0, 1.0])
     sec = [(half[0] * math.copysign(abs(math.cos(q)) ** (2 / expo), math.cos(q)),
             half[1] * math.copysign(abs(math.sin(q)) ** (2 / expo), math.sin(q)))
            for q in np.linspace(0, 2 * math.pi, n_sec, endpoint=False)]
-    verts = np.array([p + o * a_ + zz * c_ for p, o in zip(path, out) for a_, c_ in sec])
+    sc_ = np.ones(m) if scale is None else np.asarray(scale, float)
+    verts = np.array([p + (o * a_ + zz * c_) * k_ for p, o, k_ in zip(path, out, sc_) for a_, c_ in sec])
     faces, uvs = [], []
     rings = m if closed else m - 1
     for i in range(rings):
@@ -1037,151 +1189,241 @@ def _sw_sweep(path, half, closed, n_sec=24, expo=2.4):
 
 
 def _sw_plate(path):
-    """The flat spoke plate (z = 0 here) drilled through along each spoke: a star-shaped middle round the
-    hub with concave fillets between the spokes' roots, then each spoke a run of cells, the drilled ones an
-    annulus from the cell's outline to its hole. Faces towards +z."""
+    """The flat spoke plate (z = 0 here): one outline, the three spokes, each the same width, running in to the
+    middle and joined there by broad rounds (~8 cm) between them (515417588; the user), filled round the six holes,
+    two in each spoke: a small one just inside the grip's wrap over its end and a big one 3.2 cm nearer the middle
+    (SW_HOLES). Faces towards +z. (The middle was a star with ~2 cm rounds, and before that a disc ~8 cm across with
+    shallow hollows; the cells it was built from couldn't take holes inside the rounds.)"""
+    import bpy  # noqa: F401  (loads mathutils)
+    from mathutils import Vector
+    from mathutils.geometry import tessellate_polygon
     ang_path = np.arctan2(path[:, 1], path[:, 0])
     r_path = np.hypot(path[:, 0], path[:, 1])
-    r0 = 0.040                                    # the middle's radius at the spokes' roots
-    verts, faces = [np.zeros(3)], []
+    rf = 0.08                                     # the rounds between the spokes (10 cm was a little too much)
 
-    def add(p):
-        verts.append(np.array([p[0], p[1], 0.0]))
-        return len(verts) - 1
-
-    def width(r):                                 # spoke width tapering from the hub to the rim
-        return 0.044 - 0.016 * min(max((r - r0) / 0.09, 0.0), 1.0)
+    def width(r):                                 # ~4 cm, narrowing to 3.4 towards the rim beyond the rounds
+        return 0.040 - 0.006 * min(max((r - 0.075) / 0.06, 0.0), 1.0)
 
     def frame(deg):
-        a = math.radians(deg)
-        return np.array([math.cos(a), math.sin(a)]), np.array([-math.sin(a), math.cos(a)])
+        a_ = math.radians(deg)
+        return np.array([math.cos(a_), math.sin(a_)]), np.array([-math.sin(a_), math.cos(a_)])
 
-    # the middle
     sp = sorted(SW_SPOKES)
-    ring, roots = [], {}
+    h0 = width(0.0) / 2
+    r_end = {}
+    for deg, _ in sp:
+        near = np.argmin(np.abs((ang_path - math.radians(deg) + math.pi) % (2 * math.pi) - math.pi))
+        r_end[deg] = r_path[near] - 0.004          # inside the grip
+    gaps = []                                     # per gap (spoke idx -> idx + 1): the round from one to the next
+    for idx, (deg, _) in enumerate(sp):
+        ui, vi = frame(deg)
+        uj, vj = frame(sp[(idx + 1) % len(sp)][0])
+        s1, s2 = np.linalg.solve(np.array([ui, -uj]).T, -vj * h0 - vi * h0)
+        x_ = ui * s1 + vi * h0                    # where spoke idx's left edge meets the next one's right edge
+        phi = math.acos(max(-1.0, min(1.0, float(ui @ uj))))
+        ln = rf / math.tan(phi / 2)
+        ti, tj = x_ + ui * ln, x_ + uj * ln
+        bis = (ui + uj) / np.linalg.norm(ui + uj)
+        cc = x_ + bis * (rf / math.sin(phi / 2))
+        a1, a2 = math.atan2(*(ti - cc)[::-1]), math.atan2(*(tj - cc)[::-1])
+        d_ = (a2 - a1 + math.pi) % (2 * math.pi) - math.pi            # the short way round, past the corner
+        gaps.append([cc + rf * np.array([math.cos(a1 + d_ * t), math.sin(a1 + d_ * t)])
+                     for t in np.linspace(0, 1, 33)])
+    outline = []
     for idx, (deg, _) in enumerate(sp):
         u, v = frame(deg)
-        h = width(r0) / 2
-        right, left = u * r0 - v * h, u * r0 + v * h
-        roots[deg] = (len(ring), len(ring) + 1)
-        ring += [right, left]
-        u2, v2 = frame(sp[(idx + 1) % len(sp)][0])
-        nxt_right = u2 * r0 - v2 * h
-        a1, a2 = math.atan2(left[1], left[0]), math.atan2(nxt_right[1], nxt_right[0])
-        while a2 <= a1:
-            a2 += 2 * math.pi
-        for t in np.linspace(0, 1, 9)[1:-1]:
-            aa = a1 + (a2 - a1) * t
-            ring.append(np.array([math.cos(aa), math.sin(aa)]) * (r0 - 0.012 * math.sin(math.pi * t)))
-    ids = [add(p) for p in ring]
-    for i in range(len(ids)):
-        faces.append((0, ids[i], ids[(i + 1) % len(ids)]))
-    # the spokes: cells along each, every other one drilled. Each cut across the spoke keeps its points
-    # (right to left), shared by the cells either side of it
-    for deg, n_holes in SW_SPOKES:
+        t_right = gaps[idx - 1][-1]               # where the round before it leaves this spoke's right edge
+        t_left = gaps[idx][0]
+        r0r, r0l = float(t_right @ u), float(t_left @ u)
+        for r in np.linspace(r0r, r_end[deg], 12)[1:]:                 # out along its right edge
+            outline.append(u * r - v * width(r) / 2)
+        for r in np.linspace(r_end[deg], r0l, 12)[:-1]:                # back along its left edge
+            outline.append(u * r + v * width(r) / 2)
+        outline += gaps[idx]                      # the round to the next spoke
+    holes = []
+    for deg, _ in sp:
         u, v = frame(deg)
-        near = np.argmin(np.abs((ang_path - math.radians(deg) + math.pi) % (2 * math.pi) - math.pi))
-        r_end = r_path[near] - 0.004               # inside the grip
-        wts = [1.0 if c % 2 == 0 else 1.7 for c in range(2 * n_holes + 1)]
-        cuts = r0 + (r_end - r0) * np.r_[0, np.cumsum(wts)] / sum(wts)
-        corner = [(ids[roots[deg][0]], ids[roots[deg][1]])]
-        for r in cuts[1:]:
-            corner.append((add(u * r - v * width(r) / 2), add(u * r + v * width(r) / 2)))
-        edge = [[a, b] for a, b in corner]
-        for c in range(1, len(cuts) - 2, 2):        # drilled cells
-            ra, rb = cuts[c], cuts[c + 1]
-            quad = [verts[corner[c][0]][:2], verts[corner[c + 1][0]][:2], verts[corner[c + 1][1]][:2],
-                    verts[corner[c][1]][:2]]
-            qid = [corner[c][0], corner[c + 1][0], corner[c + 1][1], corner[c][1]]
-            cen = u * (ra + rb) / 2
-            hole = min(width(rb) / 2, (rb - ra) / 2) * 0.66
-            angs = set(np.round(np.linspace(0, 2 * math.pi, 20, endpoint=False), 9))
-            for q in quad:
-                d = q - cen
-                angs.add(round(math.atan2(d @ v, d @ u) % (2 * math.pi), 9))
-            angs = sorted(angs)
-            outline, inner = [], []
-            for ang in angs:
-                dvec = u * math.cos(ang) + v * math.sin(ang)
-                best = None
-                for e in range(4):                  # ray from the hole's centre to the cell's edges
-                    p1, p2 = quad[e], quad[(e + 1) % 4]
-                    m_ = np.array([dvec, p1 - p2]).T
-                    if abs(np.linalg.det(m_)) < 1e-12:
-                        continue
-                    tt, ss = np.linalg.solve(m_, p1 - cen)
-                    if tt > 0 and -1e-7 <= ss <= 1 + 1e-7 and (best is None or tt < best[0]):
-                        best = (tt, e)
-                pt = cen + dvec * best[0]
-                hit = [k_ for k_ in range(4) if np.linalg.norm(quad[k_] - pt) < 1e-7]
-                if hit:
-                    vid = qid[hit[0]]
-                else:
-                    vid = add(pt)
-                    if best[1] == 3:
-                        edge[c].append(vid)
-                    elif best[1] == 1:
-                        edge[c + 1].append(vid)
-                outline.append(vid)
-                inner.append(add(cen + dvec * hole))
-            for q in range(len(angs)):
-                q2 = (q + 1) % len(angs)
-                faces.append((outline[q], outline[q2], inner[q2], inner[q]))
-        for e in edge:
-            e.sort(key=lambda i: verts[i][:2] @ v)  # right -> left
-        for c in range(0, len(cuts) - 1, 2):        # solid cells
-            faces.append(tuple(edge[c] + edge[c + 1][::-1]))
-    mesh = ml.Mesh(np.array(verts), faces, [tuple((0.5, 0.5) for _ in f) for f in faces], smooth=False)
+        r_small = r_end[deg] + 0.004 - 0.036 - 0.008
+        for cen_r, hr in zip((r_small - 0.032, r_small), SW_HOLES):
+            c = u * cen_r
+            holes.append([c + hr * np.array([math.cos(q), math.sin(q)])
+                          for q in np.linspace(0, 2 * math.pi, 24, endpoint=False)])
+    loops = [outline] + holes
+    verts2 = [p_ for lp in loops for p_ in lp]
+    tris = tessellate_polygon([[Vector((p_[0], p_[1], 0.0)) for p_ in lp] for lp in loops])
+    verts = np.array([[p_[0], p_[1], 0.0] for p_ in verts2])
+    faces = [tuple(t) for t in tris]
+    mesh = ml.Mesh(verts, faces, [tuple((0.5, 0.5) for _ in f) for f in faces], smooth=False)
     mesh.faces = [f if _newell(mesh.verts[list(f)])[2] > 0 else tuple(reversed(f)) for f in mesh.faces]
     return mesh
 
 
+def _sw_uv(mesh, s_ring, perim, tile, n_sec, wrap):
+    """UVs in metres (tile metres a texture tile) for a _sw_sweep mesh: round the section and along the rim, from
+    each ring's distance along it (s_ring, one more than the rings when the sweep is closed)."""
+    m = len(s_ring) - (1 if wrap else 0)
+    uvs = []
+    for f in mesh.faces:
+        if len(f) != 4 or max(f) >= m * n_sec:
+            uvs.append(tuple((0.5, 0.5) for _ in f))
+            continue
+        rings = [i // n_sec for i in f]
+        js = [i % n_sec for i in f]
+        if wrap and max(rings) == m - 1 and min(rings) == 0:           # the seam closing the rim
+            rings = [r if r else m for r in rings]
+        if max(js) == n_sec - 1 and min(js) == 0:
+            js = [j if j else n_sec for j in js]
+        uvs.append(tuple((j / n_sec * perim / tile, s_ring[r] / tile) for r, j in zip(rings, js)))
+    mesh.uvs = uvs
+    return mesh
+
+
+def _sw_grip(path, n_sec=24):
+    """The rim (515417588; the user): a black steel rim, the spoke plate's, under four wraps: matte carbon twill over
+    the straight top and the middle of the bottom, pebbled rubber a little thicker over the sides, round the corners and
+    onto the bottom's ends. Each wrap ends square across the rim, the joints a ~2.5 mm gap showing the steel. Each UV'd
+    in metres (textures.GRIP_CARBON_TILE / GRIP_DIMPLE_TILE) so the weave and the dimples keep their size all round.
+    Returns (steel rim, rubber wraps, carbon wraps). (The rubber's ends were rounded over a carbon rim; before that it
+    was one grip in two textures with black sleeves at the four corners.)"""
+    from textures import GRIP_CARBON_TILE, GRIP_DIMPLE_TILE
+    m = len(path)
+    seg = np.linalg.norm(np.roll(path, -1, 0) - path, axis=1)
+    s_ring = np.r_[0, np.cumsum(seg)]
+    total = float(s_ring[-1])
+    perim = lambda h: 2 * math.pi * math.sqrt((h[0] ** 2 + h[1] ** 2) / 2)      # noqa: E731
+    core_h = (SW_GRIP[0] * 0.80, SW_GRIP[1] * 0.80)
+    core = _sw_uv(_sw_sweep(path, core_h, closed=True, n_sec=n_sec), s_ring, perim(core_h), 1.0, n_sec, True)
+    a, b = SW_HALF
+
+    def at(s_):                                             # the rim's centre line at distance s_ round it
+        s_ %= total
+        i = int(np.searchsorted(s_ring, s_, side="right") - 1)
+        t = (s_ - s_ring[i]) / max(seg[i], 1e-9)
+        return path[i] + (path[(i + 1) % m] - path[i]) * t
+
+    # the joints at the middle of the rim's four corners, where it bends from the straight top and bottom into the
+    # sides (the user; 515417588): each halfway through its corner's turn. (On the
+    # straights, square or slanted towards the middle, they didn't follow the rim's corners.)
+    tq = np.roll(path, -1, 0) - np.roll(path, 1, 0)
+    hd = np.unwrap(np.arctan2(tq[:, 1], tq[:, 0]))
+    bend = np.abs(np.gradient(hd))
+    joints = []
+    for up in (True, False):
+        for sx in (-1, 1):
+            cand = [i for i in range(m) if (path[i][1] > 0.6 * b) == up and (path[i][1] < -0.6 * b) != up
+                    and path[i][0] * sx > 0.3 * a]
+            i = max(cand, key=lambda i_: bend[i_])          # in the corner's tight bend
+            # the corner's turn: from the straight to 3 cm on round it; the joint halfway through it
+            lo_, hi_ = i, i
+            while bend[(lo_ - 1) % m] > 0.25 * bend[i] and abs(lo_ - i) < 20:
+                lo_ -= 1
+            while bend[(hi_ + 1) % m] > 0.25 * bend[i] and abs(hi_ - i) < 20:
+                hi_ += 1
+            turn = np.cumsum([bend[k % m] for k in range(lo_, hi_ + 1)])
+            k_mid = lo_ + int(np.searchsorted(turn, turn[-1] / 2))
+            joints.append(float(s_ring[k_mid % m]))
+    joints.sort()
+    gap = 0.0025
+
+    def plane_n(sj):
+        """The normal of a joint's cut: the rim's direction there, the cut square across it (at a corner's middle, on
+        the diagonal of the wheel); both wraps' ends in parallel planes either side of it."""
+        n_ = at(sj + 0.003) - at(sj - 0.003)
+        return n_ / np.linalg.norm(n_)
+
+    def cut(sj, off):
+        """Where the rim's centre line crosses the joint's plane moved off along its normal (bisection)."""
+        p_, n_ = at(sj), plane_n(sj)
+        lo, hi = sj - 0.03, sj + 0.03
+        f = lambda v_: (at(v_) - p_) @ n_ - off                                  # noqa: E731
+        for _ in range(40):
+            mid_ = (lo + hi) / 2
+            lo, hi = (mid_, hi) if f(mid_) < 0 else (lo, mid_)
+        return (lo + hi) / 2
+
+    wraps = {True: [], False: []}
+    for k_, s0 in enumerate(joints):
+        s1 = joints[(k_ + 1) % len(joints)]
+        if s1 <= s0:
+            s1 += total
+        mid = at((s0 + s1) / 2)
+        carbon = abs(mid[1]) > 0.8 * b and abs(mid[0]) < a * 0.5          # a wrap over the top or bottom
+        sa, sb = cut(s0, gap / 2), cut(s1, -gap / 2)
+        inner = [s_ring[i] + total * w for w in (0, 1) for i in range(m) if sa + 0.001 < s_ring[i] + total * w < sb - 0.001]
+        ss = np.array([sa] + sorted(inner) + [sb])
+        pts = np.array([at(v) for v in ss])
+        h = (SW_GRIP[0] * SW_CORE, SW_GRIP[1] * SW_CORE) if carbon else SW_GRIP
+        # both ends cut in the joint's planes: the two wraps' ends parallel, the gap even all round
+        w_ = _sw_sweep(pts, h, closed=False, n_sec=n_sec, end_tangents=(plane_n(s0), plane_n(s1)))
+        wraps[carbon].append(_sw_uv(w_, ss - ss[0], perim(h), GRIP_CARBON_TILE if carbon else GRIP_DIMPLE_TILE,
+                                    n_sec, False))
+    return core, ml.merge(wraps[False]), ml.merge(wraps[True])
+
+
 def _steering_wheel_rental(sc, n):
     path = _sw_path()
-    grip = _sw_sweep(path, SW_GRIP, closed=True)
-    grip.modifiers = [("subsurf", 1)]
-    sc.add("steer_grip", "grip_black", grip, n)
-    # black collars splitting the grip at the four corners, and the block over the top spoke
-    k = len(path)
-    collars = []
-    for cx, cy in ((-1, 1), (1, 1), (-1, -1), (1, -1)):
-        # at the ends of the straight top and bottom grips (515417588)
-        tgt = np.array([cx * SW_HALF[0] * (SW_TOP if cy > 0 else SW_BOTTOM), cy * SW_HALF[1]])
-        i = int(np.argmin(np.linalg.norm(path[:, :2] - tgt, axis=1)))
-        # a straight sleeve ~1.6 cm long along the rim there (swept along the rim's own points it folded through itself
-        # on the tight corners and came out inside out)
-        t = path[(i + 1) % k] - path[(i - 1) % k]
-        t /= np.linalg.norm(t)
-        seg = np.array([path[i] - t * 0.008, path[i], path[i] + t * 0.008])
-        collars.append(_sw_sweep(seg, (SW_GRIP[0] * 1.10, SW_GRIP[1] * 1.12), closed=False, n_sec=20))
-    sc.add("steer_collars", "black_plastic", ml.merge(collars), n)
-    top = path[(path[:, 1] > 0)]
-    top_y = float(top[np.argmin(np.abs(top[:, 0])), 1])
-    block = ml.box((0.0, top_y - 0.018, -0.002), (0.046, 0.034, 0.026))
-    block.modifiers = [("bevel", 0.006, 2)]
-    sc.add("steer_grip_block", "grip_black", block, n)
-    # the spoke plate, 4 mm, set a little towards the column
-    plate = _sw_plate(path).transformed(ml.translate((0, 0, -0.008)))
+    rim, rubber, carbon = _sw_grip(path)
+    sc.add("steer_rim", "black_anodized", rim, n)
+    sc.add("steer_grip", "grip_dimple", rubber, n)
+    sc.add("steer_grip_carbon", "grip_carbon", carbon, n)
+    # (no collars at the joints: the steel rim shows in a thin gap there, the user; there were black sleeves at the four
+    # corners)
+    # where each spoke goes into the rim, the grip carried down over its end in a boot that wraps it, the plate going
+    # into the boot's middle (515417588; the user): carbon on the top spoke (the top grip's), rubber on the lower two
+    # (the side grips'). Rounded, ~3.5 cm long on the top one, ~2.5 on the others, thinning from the rim's thickness to
+    # a few mm either side of the plate. (The top one was a block in front of the plate, the lower ones had none.)
+    from textures import GRIP_CARBON_TILE, GRIP_DIMPLE_TILE
+    zp = 0.0                                                # the plate's mid-plane: the rim's (below)
+    boots = {True: [], False: []}
+    for deg, _ in SW_SPOKES:
+        u = np.array([math.cos(math.radians(deg)), math.sin(math.radians(deg)), 0.0])
+        v = np.array([-u[1], u[0], 0.0])
+        ang = np.arctan2(path[:, 1], path[:, 0])
+        r_rim = float(np.hypot(*path[int(np.argmin(np.abs((ang - math.radians(deg) + math.pi) % (2 * math.pi)
+                                                         - math.pi))), :2]))
+        top_spoke = deg == 90
+        ln, w = 0.036, 0.034                                # the same on all three (the lower ones were 2.6 cm long)
+        secs = []
+        for t in np.linspace(0.0, 1.0, 7):
+            c = u * (r_rim - t * ln) + np.array([0.0, 0.0, zp])   # (it ran from the rim's back towards the column)
+            hw = w / 2 + 0.007 - 0.0035 * t
+            ht = 0.012 + (0.0055 - 0.012) * t ** 0.8
+            secs.append([c + v * (hw * math.copysign(abs(math.cos(q)) ** 0.77, math.cos(q)))
+                         + np.array([0.0, 0.0, ht * math.copysign(abs(math.sin(q)) ** 0.77, math.sin(q))])
+                         for q in np.linspace(0, 2 * math.pi, 16, endpoint=False)])
+        bt = ml.loft(secs, closed=True, cap_start=True, cap_end=True)
+        bt = ml.orient_outward(bt, u * (r_rim - ln / 2) + np.array([0.0, 0.0, zp / 2]))
+        tile = GRIP_CARBON_TILE if top_spoke else GRIP_DIMPLE_TILE
+        ml.project_uv(bt, (0, 0, 0), tuple(v), tuple(u), (0, tile), (0, tile), (0, 0, 1, 1))
+        boots[top_spoke].append(bt)
+    for carbon, items in boots.items():
+        bm = ml.merge(items)
+        bm.modifiers = [("subsurf", 1)]
+        sc.add("steer_grip_block" if carbon else "steer_grip_boots", "grip_carbon" if carbon else "grip_dimple", bm, n)
+    # the spoke plate, 4 mm, in the rim's mid-plane, each spoke going into the middle of the rim (the user: it was ~1 cm
+    # behind it, towards the column, its wraps leaving from the rim's back)
+    plate = _sw_plate(path).transformed(ml.translate((0, 0, 0.002)))
     plate.modifiers = [("solidify", 0.004)]
     sc.add("steer_spokes", "black_anodized", plate, n)
-    # countersunk aluminium bolts with hex sockets
+    # countersunk aluminium bolts with hex sockets in aluminium cup washers ~2 cm across (515417588)
     bolts, sockets = [], []
     for a in (90, 210, 330):
-        c = (0.022 * math.cos(math.radians(a)), 0.022 * math.sin(math.radians(a)), -0.004)
-        bolts.append(ml.lathe([(0, 0), (0.0085, 0), (0.0085, 0.0015), (0.0065, 0.0035), (0, 0.0035)], 20,
+        c = (0.022 * math.cos(math.radians(a)), 0.022 * math.sin(math.radians(a)), 0.002)     # on the plate's face
+        bolts.append(ml.lathe([(0, 0), (0.0105, 0), (0.0105, 0.0010), (0.0086, 0.0016), (0.0086, 0.0020), (0.0065, 0.0035),
+                               (0, 0.0035)], 24,
                               origin=c, axis=(0, 0, 1), closed_ends=True))
         sock = ml.lathe([(0, 0.0036), (0.0032, 0.0036)], 6, origin=c, axis=(0, 0, 1))
         sock.faces = [f if _newell(sock.verts[list(f)])[2] > 0 else tuple(reversed(f)) for f in sock.faces]
         sockets.append(sock)
     sc.add("steer_bolts", "aluminium", ml.merge(bolts), n)
     sc.add("steer_bolt_sockets", "engine_black", ml.merge(sockets), n)
-    # boss on the column just behind the plate (which runs 8-12 mm behind the rim's mid-plane)
-    hub = ml.lathe([(0, -0.045), (0.024, -0.045), (0.024, -0.016), (0.030, -0.014), (0.030, -0.0125), (0, -0.0125)], 24,
+    # boss on the column just behind the plate (which runs 2 mm either side of the rim's mid-plane)
+    hub = ml.lathe([(0, -0.045), (0.024, -0.045), (0.024, -0.0055), (0.030, -0.0035), (0.030, -0.002), (0, -0.002)], 24,
                    axis=(0, 0, 1), closed_ends=True)
     sc.add("steer_hub", "black_anodized", hub, n)
 
 
-SEAT_BACK_TOP = 0.41       # seat back top over the frame: ~0.40 m off the ground, a little over the rear deck (rear-3q.jpg,
+SEAT_BACK_TOP = 0.375      # seat back top over the frame: ~0.40 m off the ground, a little over the rear deck (rear-3q.jpg,
                            # side-right.jpg: low and laid back; at 0.48 it stood tall and upright over the pods).
                            # The studio rear shot has its top ~8 cm over the rear deck: 0.43, laid back as before
 
@@ -1223,7 +1465,7 @@ def _seat(sc, chassis):
     # over the frame round the hips and sloping down to the thigh lip; along the back the sides curl forward
     # ~20 cm low down, closing to ~11 cm at the top (fixed wall depths left a long shallow chute)
     z_rim = np.interp(-spine[:, 0], [-0.235, -0.17, -0.08, 0.0, 0.07, 0.13], [0.11, 0.15, 0.19, 0.225, 0.245, 0.265])
-    cap = np.interp(s, [0, 0.45, 0.6, 0.8, 1.0], [0.25, 0.25, 0.20, 0.14, 0.085])   # small wings at the top
+    cap = np.interp(s, [0, 0.45, 0.6, 0.8, 1.0], [0.25, 0.25, 0.20, 0.13, 0.07])   # small wings at the top
     rl = np.maximum(0.03, (z_rim - spine[:, 1]) / np.maximum(nrm[:, 1], 0.25))
     back = _smoothstep_v(0.40, 0.55, s)      # up the back the sides are the cap's depth (it is over the rim line)
     wall = np.minimum(cap, rl) * (1 - back) + cap * back
@@ -1476,7 +1718,7 @@ def _fuel_tank(sc, chassis, variant, col_base, sw_c):
         sc.add("fuel_line", "fuel_hose", ml.tube(line, 0.004, 8, 0.05))
 
 
-def _panel_volume(spine_ctrl, width_tab, bulge_tab, depth_tab):
+def _panel_volume(spine_ctrl, width_tab, bulge_tab, depth_tab, roll_tab=None, ridge=0.0):
     """Front panel as a moulded plastic part with volume: the printed, convex front face and a back skin
     depth_tab metres behind it (deeper on the stem that wraps the column), closed round the edges and at
     both ends. Returns the mesh, the arclength of each section along the spine, the total length, the
@@ -1488,19 +1730,28 @@ def _panel_volume(spine_ctrl, width_tab, bulge_tab, depth_tab):
     width = np.interp(sn, *width_tab)
     bulge = np.interp(sn, *bulge_tab)
     depth = np.interp(sn, *depth_tab)
+    roll = np.interp(sn, *roll_tab) if roll_tab else np.zeros(len(sn))    # how far the face's edges curl back
     tang = np.gradient(spine, axis=0)
     tang /= np.linalg.norm(tang, axis=1)[:, None]
     nrm = np.column_stack([-tang[:, 1], tang[:, 0]])          # out of the printed face: forward and up
     if nrm[len(nrm) // 2, 0] < 0:
         nrm = -nrm
-    ts = np.linspace(-1, 1, 13)
+    ts = np.sin(np.linspace(-1, 1, 17) * math.pi / 2) if ridge > 0 else np.linspace(-1, 1, 13)
 
     def sec(i):
         y, z = spine[i]
-        w, b, dp = width[i], bulge[i], depth[i]
+        w, b, dp, rl = width[i], bulge[i], depth[i], roll[i]
         ny, nz = nrm[i]
-        front = [(w * t, y + b * (1 - t * t) * ny, z + b * (1 - t * t) * nz) for t in ts]
-        back = [((w - 0.004) * t, y + (0.35 * b * (1 - t * t) - dp) * ny, z + (0.35 * b * (1 - t * t) - dp) * nz)
+        # the face across: a round bulge (ridge 0), or with ridge > 0 a ^ of two near-flat sides meeting at a softened
+        # ridge down the middle (ridge is the softening's half width, as a share of the half width)
+        if ridge > 0:
+            r0 = math.sqrt(1 + ridge * ridge)
+            g = lambda t: (r0 - math.sqrt(t * t + ridge * ridge)) / (r0 - ridge)     # noqa: E731
+        else:
+            g = lambda t: 1 - t * t                                   # noqa: E731
+        off = lambda t: b * g(t) - rl * t ** 8                        # noqa: E731
+        front = [(w * t, y + off(t) * ny, z + off(t) * nz) for t in ts]
+        back = [((w - 0.004) * t, y + (0.35 * b * g(t) - dp) * ny, z + (0.35 * b * g(t) - dp) * nz)
                 for t in ts[::-1]]
         edge_r = (w + 0.003, y - 0.5 * dp * ny, z - 0.5 * dp * nz)
         edge_l = (-w - 0.003, y - 0.5 * dp * ny, z - 0.5 * dp * nz)
@@ -1521,12 +1772,11 @@ def _panel_uvs(m, s_, width, k, nf, rect, u_range, v_range, plain):
         return (u0 + (u - u_range[0]) / (u_range[1] - u_range[0]) * (u1 - u0),
                 v0 + (v - v_range[0]) / (v_range[1] - v_range[0]) * (v1 - v0))
 
-    ts = np.linspace(-1, 1, nf)
     uvs = []
     for face in m.faces:
         cols = [vi % k for vi in face]
         if len(face) == 4 and max(cols) < nf and max(cols) - min(cols) == 1:
-            uvs.append(tuple(f(-width[vi // k] * ts[vi % k], s_[vi // k]) for vi in face))
+            uvs.append(tuple(f(-m.verts[vi][0], s_[vi // k]) for vi in face))
         else:
             uvs.append(tuple(f(*plain) for _ in face))
     m.uvs = uvs
@@ -1604,16 +1854,27 @@ def _smoothstep(a, b, x):
 NOSE_LIP_Y = 0.87
 
 
-# Rental v2 nose wings (drawn y, z over the frame), from the paddock shots 514273209 (kart 1 from ahead) and 514277469
-# (kart 1 from ahead and right) and the studio side shot: each wing a straight blade running diagonally in plan from
-# the centre's front corner back and out to a tall squared-off tip just ahead of the front tyre's inner half. Its
-# top edge rises in a straight line to the tip, with a flat strip on top; the inner face is upright, the outer face
-# (the logo) leans out a little down to the bottom edge, which runs straight from the centre's front corner back to
-# the tyre. The tip's back edge drops forward to ~0.2 m. (They were rounded pods with flat tops and tail fins.)
-NOSE_RIDGE = ((0.20, 0.935, 0.222), (0.52, 0.645, 0.340))     # the wing's top inner edge: front, tip
-NOSE_BOTTOM = ((0.25, 0.980, 0.050), (0.59, 0.700, 0.190))   # the outer face's bottom edge: front, tip
-NOSE_STRIP = (0.040, 0.038, -0.008)                            # the top strip: outer edge from the ridge
+# Rental v2 nose, measured on the studio front shot (514401612) with the paint filtered out, leaving only the
+# reflections (the light's white part, min(R, G, B), locally contrast-stretched), which trace its creases; unprojected
+# onto the faces' planes. The front is one band: TECHSPEED low on it, just over the protector's top tube, and the
+# Velopark logos on the wings' parts of it. The band's top edge is a crease, level across the centre (0.18 m off the
+# ground) and rising diagonally out along each wing like an arrow (0.28 m at the wing's outer corner); above it the
+# surface bends to face up, sloping back to the wing's top inner edge (0.24 m near the centre's corner, 0.28 m from
+# 0.44 out). The band's bottom runs along the tube (~0.12 m), lifting near the wheels. A round-topped duct opening for
+# the (absent) brakes sits low on each wing's band, just inboard of the logo. (Before: a tall flat wall across the
+# centre and pods whose crease jumped up at the bend; the logos sat high, on the slope.) Drawn y, z over the frame.
+NOSE_RIDGE = ((0.20, 0.935, 0.185), (0.52, 0.645, 0.265))      # the wing's top inner edge: x of its end (tip)
+NOSE_RIDGE_Z = ([0.0, 0.197, 0.233, 0.276, 0.351, 0.443, 0.53, 0.6], [0.166, 0.166, 0.19, 0.222, 0.244, 0.261, 0.265, 0.265])
+NOSE_CREASE_Z = ([0.0, 0.27, 0.305, 0.356, 0.429, 0.529, 0.6], [0.16, 0.162, 0.175, 0.193, 0.214, 0.263, 0.268])
+NOSE_WING_OUT = ((0.25, 0.985), (0.565, 0.721))                 # the crease's plan line (drawn x, y): at the bend, the end
+NOSE_BOTTOM = ((0.25, 0.984, 0.100), (0.59, 0.700, 0.145))   # the band's bottom edge in plan; its height near the wheel
+NOSE_DUCT = (0.402, 0.036, 0.072)        # brake duct: a round notch up from the band's bottom: its middle (x), half width, height
+NOSE_END_CUT = (0.575, 0.06)             # the wing's outer end: x, and how far in its round cut starts (it rises to the crease)
 NOSE_CENTRE = 0.235                                            # the centre piece's half width (straight front)
+# each wing's end cut off square across it, in plan (drawn x, y): from its inner edge just past the livery stripe's tip
+# to the crease (the user's line on the in-game top view): the tail running back along the tyre was not on the real
+# nose. A straight vertical cut; the rest of the wing as it was.
+NOSE_WING_CUT = ((0.446, 0.650), (0.557, 0.731))
 
 
 def _nose_rental(sc):
@@ -1627,7 +1888,38 @@ def _nose_rental(sc):
     nose.)"""
     half = 0.59
     (r0, r1), (b0, b1) = np.array(NOSE_RIDGE), np.array(NOSE_BOTTOM)
-    so = np.array(NOSE_STRIP)
+    # the front tyre's sweep to full lock and a little past (28.6 deg on the inside wheel; +-30 here): over each point of
+    # the wing, the top of the tyre under it at any lock, drawn z (the body sits 2 cm up: sc.world), or -1
+    # The tyre turns about the kingpin's own axis, its top leaning back (KINGPIN_AXIS): the wheel swinging forward
+    # towards the wing also rises ~1.2 cm at full lock and leans over (a flat turn left the inner face on the tyre in
+    # game). A height map of the tyre's top over the whole sweep, held 1.5 cm wide of it.
+    wf = sc.info["wheels"]["RF"]
+    c0 = np.array(wf["center"], float)
+    piv = np.array([sc.info["kingpin_x"], c0[1], c0[2]])
+    k = np.array(KINGPIN_AXIS, float)
+    k /= np.linalg.norm(k)
+    th, al = np.meshgrid(np.radians(np.linspace(0, 180, 91)), np.linspace(-0.5, 0.5, 11))
+    tyre = np.c_[c0[0] + wf["width"] * al.ravel(), c0[1] + wf["radius"] * np.cos(th.ravel()),
+                 c0[2] + wf["radius"] * np.sin(th.ravel())] - piv
+    gx, gy, cell = 0.30, 0.25, 0.004
+    hmap = np.full((int(0.50 / cell), int(0.65 / cell)), -1.0)
+    for a in np.radians(np.linspace(-31, 31, 63)):
+        q = (tyre * math.cos(a) + np.cross(k, tyre) * math.sin(a) + np.outer(tyre @ k, k) * (1 - math.cos(a))) + piv
+        i, j = ((q[:, 0] - gx) / cell).astype(int), ((q[:, 1] - gy) / cell).astype(int)
+        ok = (i >= 0) & (i < hmap.shape[0]) & (j >= 0) & (j < hmap.shape[1])
+        np.maximum.at(hmap, (i[ok], j[ok]), q[ok, 2] - 0.02)          # drawn z (the body sits 2 cm up: sc.world)
+    reach = int(round(0.015 / cell))
+    grown = hmap.copy()
+    for di in range(-reach, reach + 1):
+        for dj in range(-reach, reach + 1):
+            if di * di + dj * dj <= reach * reach:
+                grown = np.maximum(grown, np.roll(np.roll(hmap, di, 0), dj, 1))
+
+    def tyre_top(ax, y):
+        i, j = int((ax - gx) / cell), int((y - gy) / cell)
+        if 0 <= i < grown.shape[0] and 0 <= j < grown.shape[1]:
+            return float(grown[i, j])
+        return -1.0
 
     def lin(p, q, x):                                 # a feature line's (y, z) at x, along the straight from p to q
         t = (x - p[0]) / (q[0] - p[0])
@@ -1641,50 +1933,152 @@ def _nose_rental(sc):
 
     def sec(x):
         ax = abs(x)
-        w = _smoothstep(0.20, 0.30, ax)               # 0 the centre's profile .. 1 the wing's
-        yr, zr = lin(r0, r1, ax)                      # the wing's top inner edge (the ridge)
-        yo, zo = lin(r0, r1, ax - so[0])              # its top outer edge
-        yo, zo = yo + so[1], zo + so[2]
-        ybd, _ = lin(b0, b1, ax)                      # the outer face's bottom edge
-        zbd = b0[2] + (b1[2] - b0[2]) * _smoothstep(0.35, b1[0], ax)
-        yl, zl = smin(NOSE_LIP_Y, yr, 0.035), smax(0.235, zr, 0.02)       # the lip / the ridge
-        yc, zc = smin(0.985, yo, 0.035), smax(0.205, zo, 0.02)            # the crest / the outer top edge
-        yb, zb = smin(0.959, ybd, 0.035), 0.100 + (zbd - 0.100) * w       # the bottom edge
+        w = _smoothstep(0.17, 0.34, ax)               # 0 the centre's profile .. 1 the wing's
+        # (the bends between the centre and the wings relaxed, the user: wide rounds in plan and in height, the heights
+        # averaged over 9 cm; with 3.5 cm rounds and the measured heights' kinks it read as straight lines and corners)
+        soft = lambda tab: float(np.mean([np.interp(ax + d, *tab) for d in np.linspace(-0.045, 0.045, 7)]))  # noqa: E731
+        # Each wing is a rounded pod like the side pods' fronts (the paddock shot 514277469, 514364006, the user): it
+        # starts as a low point at the centre face's corner and grows wider and higher going diagonally back and out to
+        # its tall end ahead of the front tyre. (It was a thin blade, a 5.5 cm strip on top of one tall flat face.)
+        # The centre is low; where it bends into the diagonal the wing is already up (the user): its rounded front comes
+        # up steeply within ~6 cm of the bend, then the top rises on gently to the end. Its top is a broad band, ~10 cm
+        # across at the bend and ~12 cm at the end (protector-v1-top.jpg: the v1 has the same nose; 514364006). (A slow
+        # ramp from a point at the corner left a low sliver.)
+        wid = 0.10 + 0.02 * _smoothstep(0.25, 0.50, ax)     # the up-facing top's width across the wing (plan)
+        crown = 0.08 * wid                                    # how much it bulges over a straight slope
+        (o0x, o0y), (o1x, o1y) = NOSE_WING_OUT
+        ln_ = math.hypot(o1x - o0x, o1y - o0y)
+        nx, ny = (o1y - o0y) / ln_, -(o1x - o0x) / ln_       # in from the outer edge, square to the diagonal
+        if nx > 0:
+            nx, ny = -nx, -ny
+        olin = lambda a: o0y + (o1y - o0y) * (a - o0x) / (o1x - o0x)      # noqa: E731
+        yo, zo = olin(ax), soft(NOSE_CREASE_Z)        # the crease: the band's top edge
+        yr = olin(ax - nx * wid) + ny * wid           # the top's inner edge (the ridge), wid in from it
+        zr = soft(NOSE_RIDGE_Z)
+        ybd, _ = lin(b0, b1, ax)                      # the band's bottom edge
+        zbd = b0[2] + (b1[2] - b0[2]) * _smoothstep(0.44, b1[0], ax)
+        yl, zl = smin(NOSE_LIP_Y, yr, 0.07), smax(0.19, zr, 0.03)         # the lip / the ridge
+        # (the centre runs on forward close behind the protector's front tubes, the user and the top shot: 3 cm further
+        # than the side shot's silhouette suggested)
+        yc, zc = smin(0.99, yo, 0.09), smax(0.16, zo, 0.035)              # the crease
+        yb, zb = smin(0.99, ybd, 0.09), zbd          # the bottom edge: under the crease, the band upright (it leant in at the bottom, facing down)
+        # open notches in the band's bottom edge (the user, 514401612): the brake duct, a round-topped notch just inboard
+        # of the logo with the wheel's hub showing through, and the wing's outer end, its bottom corner cut away round
+        dxd, dhw, dh = NOSE_DUCT
+        ex, er = NOSE_END_CUT
+        # (the end: a concave round, like part of a hole, from the bottom edge up to the crease, where the wing ends; it
+        # was cut lower and the face ran on as a thin blade that closed to a point sticking out at the end)
+        cut = dh * math.sqrt(max(0.0, 1.0 - ((ax - dxd) / dhw) ** 2)) ** 0.8
+        end = 1.0 if ax >= ex else math.sqrt(max(0.0, 1.0 - ((ax - ex) / er) ** 2))
+        zb = min(max(zb + cut, zb + (zc - 0.018 - zb) * end), zc - 0.018)
         zib = 0.130 + 0.065 * _smoothstep(0.42, 0.52, ax)                 # the wing's inner face foot
         L = lambda c, g: (c[0] + (g[0] - c[0]) * w, c[1] + (g[1] - c[1]) * w)      # noqa: E731
         p0 = L((yl + 0.012, 0.110), (yl - 0.004, zib))
         p1 = L((yl, zl - 0.045), (yl - 0.002, (zl + zib) / 2))
         p2 = L((yl + 0.004, zl - 0.010), (yl - 0.001, zl - 0.012))
         p3 = L((yl + 0.020, zl), (yl + 0.001, zl))
-        p6 = (yc - 0.006, zc + 0.001)
-        p7 = (yc, zc - 0.010)
-        p4 = (p3[0] + (p6[0] - p3[0]) * 0.45, p3[1] + (p6[1] - p3[1]) * 0.45)
-        p5 = (p3[0] + (p6[0] - p3[0]) * 0.80, p3[1] + (p6[1] - p3[1]) * 0.80 + 0.003)
+        p6 = (yc - 0.012, zc + 0.003)                 # the crease, rounded over ~2 cm (it was a 1 cm edge)
+        p7 = (yc, zc - 0.018)
+        p4 = (p3[0] + (p6[0] - p3[0]) * 0.40, p3[1] + (p6[1] - p3[1]) * 0.40 + crown * w)
+        p5 = (p3[0] + (p6[0] - p3[0]) * 0.78, p3[1] + (p6[1] - p3[1]) * 0.78 + 0.003 + 0.6 * crown * w)
         p10 = (yb, zb)
         p9 = (p10[0] + (p7[0] - p10[0]) * 0.12, p10[1] + (p7[1] - p10[1]) * 0.12)
         p8 = (p10[0] + (p7[0] - p10[0]) * 0.55 + 0.004, p10[1] + (p7[1] - p10[1]) * 0.55)
         pts = [p0, p1, p2, p3, p4, p5, p6, p7, p8, p9, p10]
-        # the tip: past the ridge's end the inner face and the strip close onto the outer edge, then that onto the bottom
-        e1 = _smoothstep(r1[0] - 0.03, r1[0] + 0.01, ax)
-        e2 = _smoothstep(r1[0] + 0.01, b1[0], ax)
-        pts = [(p[0] + (p6[0] - p[0]) * e1, p[1] + (p6[1] - p[1]) * e1) if k < 6 else p for k, p in enumerate(pts)]
-        pts = [(p[0] + (p10[0] - p[0]) * e2, p[1] + (p10[1] - p[1]) * e2) for p in pts]
+        # the wing's end: the whole section drawn in a little towards its middle over the last 2.5 cm, so the end's
+        # edges are rounded. (Squeezing the top and then the whole section onto one point left spikes and folds, seen
+        # from below in game.)
+        e = 0.22 * (1.0 - math.sqrt(max(0.0, 1.0 - (_smoothstep(ex - 0.025, ex, ax)) ** 2)))
+        cy, cz = sum(p[0] for p in pts) / len(pts), sum(p[1] for p in pts) / len(pts)
+        pts = [(p[0] + (cy - p[0]) * e, p[1] + (cz - p[1]) * e) for p in pts]
+        # over the front tyre the wing is an upside-down U the tyre turns into at full lock (the user, the photos). The
+        # tyre's top comes up nearly to the wing's top there, so the top swells over it (2.5 cm clear) and its legs, the
+        # inner face and the band under the crease, stop 1.5 cm over the tyre's sweep, the wing's end left open (they
+        # reached down into it and the tyre came through the plastic at lock, the inner face last). After the end's
+        # rounding, which pulled them back down.
+        for i in (3, 4, 5):
+            need = tyre_top(ax, pts[i][0]) + 0.025
+            if pts[i][1] < need:
+                pts[i] = (pts[i][0], need)
+        for i, top in ((2, 3), (1, 2), (0, 1), (8, 7), (9, 8), (10, 9)):      # each under the one above it, raised first
+            need = tyre_top(ax, pts[i][0]) + 0.015
+            if pts[i][1] < need:
+                pts[i] = (pts[i][0], min(need, pts[top][1] - 0.005))
         return [(x, py, pz) for py, pz in pts]
 
-    side = np.r_[0.0, 0.06, 0.12, 0.16, np.linspace(0.18, 0.32, 10), np.linspace(0.34, 0.50, 7),
-                 np.linspace(0.52, half - 0.006, 5)]
+    side = np.r_[0.0, 0.06, 0.12, 0.16, np.linspace(0.18, 0.32, 10), np.linspace(0.34, 0.47, 23),     # (dense at the notches)
+                 np.linspace(0.49, NOSE_END_CUT[0], 12)]
     xs = np.r_[-side[:0:-1], side]
-    m, arc = _section_loft(sec, xs, cap=True)
+    # each section smoothed: a spline through its 11 points, 3 steps between them (the livery's rows stay the 11 points,
+    # every third row); with the points alone the paint kinked across the few flat facets of the slope and the crease
+    dense = 3
+    m, arc = _section_loft(lambda x: ml.catmull(np.array(sec(x)), dense), xs, cap=False)    # (open ends: see sec)
+    nr = 10 * dense + 1
     vrow = arc.reshape(len(xs), -1).mean(0)
     vrow = vrow[-1] - vrow
-    _uv_from(m, np.repeat(-xs, 11), np.tile(vrow, len(xs)), ATLAS["nose"], (-half, half), (0.0, float(vrow[0])))
-    m.modifiers = [("solidify", 0.004)]           # crisp: no smoothing (it was a rounded subsurf moulding)
-    m.sharp_angle = 40                            # the bends shade smooth, the profile's edges stay sharp
+    _uv_from(m, np.repeat(-xs, nr), np.tile(vrow, len(xs)), ATLAS["nose"], (-half, half), (0.0, float(vrow[0])))
+    (cx0, cy0), (cx1, cy1) = NOSE_WING_CUT
+    for s in (1, -1):                             # the cut's normal points back and out, at the part cut away
+        m = ml.clip_plane(m, (s * cx0, cy0, 0.0), (s * (cy1 - cy0), -(cx1 - cx0), 0.0), snap=0.004)
+    m.modifiers = [("solidify", 0.004)]
+    m.sharp_angle = 55                            # the bends and the rounded crease shade smooth
     sc.add("nose", "body_livery", m)
-    sc.panels["nose"] = dict(u=(-half, half), v=(0.0, float(vrow[0])), rows=vrow.tolist())
+    sc.panels["nose"] = dict(u=(-half, half), v=(0.0, float(vrow[0])), rows=vrow[::dense].tolist())
     # (down onto the front bumper's low tube: it ended inside the hollow nose, on nothing)
     _sym_tube(sc, "nose_mount", "black_plastic",
               [(0.20, 0.86, 0.14), _reach(sc, ("bumper_front_lo_R",), (0.20, 0.93, 0.08))], 0.008, 0)
+
+
+def _panel_clips(sc, m, k):
+    """What holds the rental's front panel on, on its front face (514364006, 514401612, 514277469, front-panel-nose.jpg):
+    a clear polycarbonate strap down each side, bolted to the head's side near its top and to the neck's side lower
+    down, bridging the waist's curve a little proud of the face; and the stud of the strap from the floor (behind) coming
+    through the neck's middle, held by a washer and a wire R-clip."""
+    sec = m.verts.reshape(-1, k, 3)              # the sections, foot to top; the front face's points first
+    nf = (k - 2) // 2
+    mid, last = nf // 2, nf - 1
+    zs = sec[:, mid, 2]
+    fwd = []                                     # each section's face normal (out of the print), from its centre line
+    for i in range(len(sec)):
+        t = sec[min(i + 1, len(sec) - 1), mid] - sec[max(i - 1, 0), mid]
+        n = np.array([0.0, t[2], -t[1]])
+        n /= np.linalg.norm(n)
+        fwd.append(n if n[1] > 0 else -n)
+    i_hi, i_lo = int(np.argmin(np.abs(zs - 0.505))), int(np.argmin(np.abs(zs - 0.29)))
+    straps, bolts = [], []
+    for side, col in ((1, last), (-1, 0)):
+        xa, xb = abs(sec[i_hi, col, 0]) - 0.016, abs(sec[i_lo, col, 0]) - 0.012
+        secs = []
+        for i in range(i_lo, i_hi + 1):
+            f = (i - i_lo) / (i_hi - i_lo)
+            e = sec[i, col]
+            straight = xb + (xa - xb) * (3 * f * f - 2 * f ** 3)
+            x = max(abs(e[0]) - 0.014, 0.45 * (abs(e[0]) - 0.014) + 0.55 * straight)
+            n = fwd[i]
+            c = np.array([side * x, e[1], e[2]]) + n * (0.004 + 0.010 * math.sin(math.pi * f))
+            u = np.array([1.0, 0.0, 0.0])
+            secs.append([c - u * 0.011 - n * 0.0015, c + u * 0.011 - n * 0.0015, c + u * 0.011 + n * 0.0015,
+                         c - u * 0.011 + n * 0.0015])
+        straps.append(ml.loft(secs, closed=True, cap_start=True, cap_end=True))
+        for q, n in ((np.mean(secs[0], 0), fwd[i_lo]), (np.mean(secs[-1], 0), fwd[i_hi])):
+            bolts.append(ml.lathe([(0.0, 0.0), (0.0055, 0.0), (0.005, 0.0025), (0.0, 0.003)], 10,
+                                  origin=tuple(q + n * 0.0015), axis=tuple(n), closed_ends=True))
+    sc.add("front_panel_clip", "clear_plastic", ml.merge(straps))
+    # the stud through the neck's middle: washer, stud end and the R-clip's wire loop beside it
+    i_c = int(np.argmin(np.abs(zs - 0.31)))
+    c, n = sec[i_c, mid] + fwd[i_c] * 0.001, fwd[i_c]
+    x_ = np.array([1.0, 0.0, 0.0])
+    washer = ml.lathe([(0.0, 0.0), (0.011, 0.0), (0.011, 0.0015), (0.0, 0.0015)], 16, origin=tuple(c), axis=tuple(n),
+                      closed_ends=True)
+    stud = ml.lathe([(0.0, 0.0), (0.0035, 0.0), (0.0035, 0.009), (0.0, 0.010)], 10, origin=tuple(c), axis=tuple(n),
+                    closed_ends=True)
+    lc = c + n * 0.006 + x_ * 0.008
+    loop = [lc + 0.0085 * (math.cos(a) * x_ + math.sin(a) * n * 0.6) - x_ * 0.0 for a in np.linspace(0.6, 2 * math.pi + 0.3, 24)]
+    clip = ml.tube(loop + [c + n * 0.006 + x_ * 0.0005], 0.0008, 6)
+    sc.add("front_panel_stud", "steel", ml.merge([washer, stud, clip] + bolts))
+
+
+PANEL_FOOT_Z = 0.1995      # the bill ~3 mm over the nose deck (tools/dev: it sank 8 mm into it)
 
 
 def _front_panel_rental(sc):
@@ -1701,12 +2095,14 @@ def _front_panel_rental(sc):
     # it was too bent), the top ending ~3 cm under the steering wheel's top instead of level with it (the user), and the
     # foot lying on the nose's centre deck, its flared end down to ~4 cm short of the crest (the studio front shot and
     # the paddock shots: a separate moulding resting on top of the nose; it stopped 2.5 cm over the deck, 10 cm back)
-    top_z, foot = 0.505, (0.945, 0.226)
+    top_z, foot = 0.552, (0.955, PANEL_FOOT_Z)     # (top: the side shot's ~0.595 m off the ground, still under the wheel's)
     line = np.array([(y - WB_STRETCH, z - 0.020) for y, z in photo])          # top first
     k_ = int(np.argmax(line[:, 1] < top_z))                                   # cut the top at top_z
     t0 = (line[k_ - 1, 1] - top_z) / (line[k_ - 1, 1] - line[k_, 1])
     top = line[k_ - 1] + (line[k_] - line[k_ - 1]) * t0
-    pts = np.array([foot] + [tuple(q) for q in line[::-1] if foot[1] + 0.03 < q[1] < top_z] + [tuple(top)])
+    # (the foot runs on flatter over the nose's deck, a bill, ~5 mm clear of it: it sank into the deck)
+    pts = np.array([foot, (foot[0] - 0.045, foot[1] + 0.013)] +
+                   [tuple(q) for q in line[::-1] if foot[1] + 0.045 < q[1] < top_z] + [tuple(top)])
     a_, b_ = pts[-1], pts[0]
     chord = b_ - a_
     nrm_ = np.array([chord[1], -chord[0]]) / np.linalg.norm(chord)
@@ -1714,20 +2110,40 @@ def _front_panel_rental(sc):
         nrm_ = -nrm_                                                     # forward and up
     t_ = [float(np.dot(q - a_, chord) / np.dot(chord, chord)) for q in pts]
     spine = [tuple(q + nrm_ * 0.012 * math.sin(math.pi * min(max(t, 0.0), 1.0))) for q, t in zip(pts, t_)]
+    # half widths against the face's height off the ground, read off the studio front shot (each row's height from the
+    # side shot's profile): the foot flaring to ~28 cm on the deck, a long narrow neck ~12.5 cm across from 0.30 to
+    # 0.39 m, the head widening above it to ~31 cm and staying wide to its rounded top. (Along the spine the neck was a
+    # short pinch near the foot and the head reached down to 0.33 m, twice the photo's width there.)
+    # (redone on the studio front shot with the paint filtered out, the rolled rim's reflection traced, its heights scaled
+    # to the side shot's top, the user: rounder, a duck-bill foot): the foot a wide bill flaring in a long concave curve
+    # from the neck, widest at its front corners; the head a rounded shield, its top corners round)
+    # (the bill's sides flare all the way down to its front corners, no straight part: it read square, the user)
+    zw = ([0.205, 0.222, 0.238, 0.256, 0.276, 0.296, 0.315, 0.345, 0.375, 0.40, 0.45, 0.52, 0.55, 0.567, 0.58, 0.59],
+          [0.160, 0.155, 0.143, 0.125, 0.101, 0.081, 0.070, 0.068, 0.080, 0.112, 0.148, 0.161, 0.152, 0.135, 0.110, 0.07])
+    sp_ = ml.catmull(np.array(spine), 4)
+    sn_ = np.r_[0, np.cumsum(np.linalg.norm(np.diff(sp_, axis=0), axis=1))]
+    sn_ /= sn_[-1]
+    zg_ = sp_[:, 1] + 0.0                     # where the section's edges show off the ground (ride and bulge, less the wrap)
+    # the bill's front edge round in plan: its corners rounded over the first 4 cm (it was cut straight across)
+    ds_ = np.r_[0, np.cumsum(np.linalg.norm(np.diff(sp_, axis=0), axis=1))]
+    # (a U, its sides near straight: a superellipse over the first 8 cm, the user; it was 4 cm round corners)
+    tip = np.clip(1 - (1 - np.clip(ds_ / 0.08, 0, 1)) ** 2.6, 0, 1) ** (1 / 2.6) * 0.62 + 0.38
     m, s_, total, width, k, nf = _panel_volume(
         spine,
-        # half widths along the spine (0 the foot, 1 the top), read off the studio front shot through its refitted camera:
-        # the wide head reaches about halfway down, a short neck ~13 cm across, the foot flaring to ~31 cm (the head was
-        # only the top quarter and the neck 8 cm)
-        ([0, 0.06, 0.14, 0.21, 0.30, 0.42, 0.52, 0.85, 1.0], [0.155, 0.13, 0.085, 0.066, 0.075, 0.12, 0.155, 0.16, 0.14]),
-        ([0, 0.5, 1.0], [0.02, 0.03, 0.02]),
-        ([0, 0.12, 0.3, 0.45, 0.62, 0.8, 1.0], [0.010, 0.022, 0.042, 0.04, 0.026, 0.018, 0.015]))
+        (sn_, np.interp(zg_, *zw) * tip),
+        # across, a ^: two near-flat sides meeting at a ridge down the middle, all the way down the bill (a duck's
+        # bill, the user and the photos' centre highlight; it was a round bulge, dished at the foot); the head's
+        # edges curling back
+        ([0, 0.08, 0.2, 0.5, 1.0], [0.014, 0.018, 0.026, 0.032, 0.03]),
+        ([0, 0.12, 0.3, 0.45, 0.62, 0.8, 1.0], [0.010, 0.022, 0.042, 0.04, 0.026, 0.018, 0.015]),
+        ([0, 0.1, 0.25, 0.6, 1.0], [0.0, 0.0, 0.012, 0.02, 0.02]), ridge=0.18)
     _panel_uvs(m, s_, width, k, nf, ATLAS["panel"], (-0.16, 0.16), (0.0, total), (0.155, total * 0.985))
     m.modifiers = [("subsurf", 2)]       # moulded plastic with rounded edges
     m.sharp_angle = 85
     sc.add("front_panel", "body_livery", m)
     sc.panels["panel"] = dict(u=(-0.16, 0.16), v=(0.0, float(total)),
                               width=[(float(a), float(b)) for a, b in zip(s_, width)])
+    _panel_clips(sc, m, k)
     # support rod from the steering column's clamp up and forward (~35 deg) to the back of the panel's upper
     # part (side-right.jpg); it hung in the air once the column foot moved forward
     sw, cb = np.array(SW_CENTER), np.array(COL_BASE)
@@ -1769,13 +2185,43 @@ def _front_panel_rental(sc):
 # gently to ~0.33 m at the engine's front, then steeply over the fan shroud to the cover's lip at ~0.44 m off
 # the ground, level back to the rear cover. It was a low pointed tip with the roof only 0.29 m off the ground
 # at the engine's front, and the shroud came through it.
-POD_R_TOP = ([0.335, 0.32, 0.30, 0.27, 0.22, 0.15, 0.05, -0.05, -0.10, -0.15, -0.20, -0.27, -0.40, -0.54],
-             [0.12, 0.15, 0.19, 0.225, 0.245, 0.265, 0.29, 0.315, 0.35, 0.38, 0.405, 0.42, 0.42, 0.405])
+# (from -0.03 back, the studio side shot's silhouette unprojected, the user: the hood over the engine is a cover of its
+# own standing up off the pod's top, its front face steep, ~10 cm tall over 6 cm, then flat; it was a long ramp)
+# the Honda's top outboard of x 0.42 (shroud, head, rocker cover) against real y, over the frame: the right pod keeps its
+# outer band and the valley beside the cover clear of it (the shroud showed through the valley)
+ENG_TOP_R = ([0.05, 0.0, -0.05, -0.10, -0.15, -0.20, -0.25, -0.30, -0.35, -0.40, -0.45],
+             [0.0, 0.124, 0.273, 0.305, 0.313, 0.315, 0.356, 0.338, 0.304, 0.278, 0.0])
+# the outer band of the right pod (its top's outer edge), rising gently back over the engine to meet the cover's top
+POD_R_TOP_OUTER = ([0.335, 0.32, 0.30, 0.27, 0.22, 0.15, 0.05, -0.05, -0.10, -0.15, -0.20, -0.27, -0.40, -0.54],
+                   [0.12, 0.15, 0.19, 0.225, 0.245, 0.265, 0.29, 0.31, 0.33, 0.355, 0.38, 0.40, 0.405, 0.39])
+# (the studio side shot through its fitted camera: the cover's front rises ~8 cm over 4.5 cm from 12 cm behind the
+# round hole's front, to a top ~2 cm lower than it was; it rose from right behind the hole, a long ramp)
+POD_R_TOP = ([0.335, 0.32, 0.30, 0.27, 0.22, 0.15, 0.05, -0.03, -0.07, -0.105, -0.12, -0.135, -0.15, -0.165, -0.20,
+              -0.27, -0.40, -0.54],
+             [0.12, 0.15, 0.19, 0.225, 0.245, 0.265, 0.29, 0.306, 0.316, 0.325, 0.338, 0.366, 0.39, 0.40, 0.404,
+              0.405, 0.405, 0.39])
 POD_R_PAINT_END = -0.20       # real y where the right pod's painted shell ends; the roof behind it is plain black
 POD_R_ROOF_XO = 0.465         # the right pod roof's outer edge over the engine
 POD_R_END = -0.52             # real y where the right pod's roof ends
 POD_R_ROOF_XI = 0.25          # the right pod roof's inner edge over the engine, where it turns down into the skirt
-POD_R_OPEN = (-0.045, -0.11)    # real y where the pod's side panel ends and its lower edge climbs, at the shroud
+POD_R_OPEN = (-0.16, -0.26)     # real y where the pod's lower edge climbs for good, past the fan housing's top
+POD_R_GX_CLEAR = 0.014          # the right pod's lower edge keeps this clear of the fan housing and the starter grip
+
+
+def _gx_clear_z(y):
+    """The lowest the right pod's outer face may come down at drawn y: the fan housing's outline (GX_SHROUD) and the
+    starter grip on its top, rolled round by a ball of POD_R_GX_CLEAR (it ran 1.5 mm off the housing and its front
+    came through the face: the pod merged with the engine, the user)."""
+    c = POD_R_GX_CLEAR
+    pts = [(GX_Y + a, RECOIL_Z + b) for a, b in ml.catmull(np.array([(0.0, a, b) for a, b in GX_SHROUD]), 4,
+                                                              closed=True)[:, 1:]]
+    pts += [(GX_Y - 0.041 + t, RECOIL_Z + 0.1475 - 0.105 * t) for t in np.linspace(-0.046, 0.046, 6)]   # the grip's top
+    z = 0.0
+    for py, pz in pts:
+        d = abs(y - py)
+        if d < c:
+            z = max(z, pz + math.sqrt(c * c - d * d))
+    return z
 
 
 # Left pod's top, real y: the same rounded front as the right pod (POD_R_TOP), then rising gently to the left
@@ -1788,8 +2234,11 @@ POD_R_OPEN = (-0.045, -0.11)    # real y where the pod's side panel ends and its
 # its rear end, hooked at the front under a T-handle. The fuel filler's hole, at the pod's rear end: centre, radius
 # across and along, depth (514252952: a round hole straight down into the pod's top, no raised border, the aluminium cap
 # standing down inside it with a second disc, the breather, beside it). The tank is in this pod.
-BALLAST_BOX = (-0.150, 0.200, (0.468, 0.405))
-POD_L_BOWL = (0.548, -0.255, 0.062, 0.062, 0.060)
+# (the seat-side shots seat-adjust-bracket.jpg and sidepod-ballast-fuel.jpg, the user: the pod is about twice as wide as
+# drawn, its inner edge close to the seat, the ballast box right against the seat's side, and the fuel well twice the
+# size, across nearly the whole top at the rear end)
+BALLAST_BOX = (-0.150, 0.200, (0.428, 0.366))     # (against the pod's inner wall, just wider than the weights: the user)
+POD_L_BOWL = (0.515, -0.212, 0.062, 0.110, 0.042)       # (an ellipse, long fore and aft, nearly the top's width: the user)
 POD_L_TOP = (POD_R_TOP[0][:6] + [0.05, -0.05, -0.15, -0.25, -0.40],
              POD_R_TOP[1][:6] + [0.283, 0.296, 0.305, 0.311, 0.315])
 
@@ -1808,171 +2257,319 @@ def _sidepods_rental(sc):
     the ramp tube, leaving the engine open underneath. Red TECHSPEED band along both tops,
     louvred inner wall over the cockpit."""
     y1 = 0.30
-    for side, key in ((1, "pod_R"), (-1, "pod_L")):
-        right = side > 0
-        # the right pod's roof ends ~0.46 m behind the middle (real), where the rear cover's tower starts (the side and
-        # rear studio shots: behind it the engine's top and the filter show; it ran on to 0.54 over them)
-        y0 = float(unwarp_y(POD_R_END)) if right else -0.34
-        ys = (np.r_[np.linspace(y0, -0.04, 16), np.linspace(0.0, 0.14, 6), np.linspace(0.18, y1, 6)] if right
-              else np.r_[np.linspace(y0, -0.17, 19), np.linspace(-0.155, 0.14, 21), np.linspace(0.17, y1, 9)])
-        if right:       # a row on the air cleaner cut's front edge
-            ys = np.unique(np.r_[[y for y in ys if abs(y - POD_CUT_Y) > 0.008], POD_CUT_Y])
+    _pod_shell(sc, 1)
+    _pod_shell(sc, -1)
 
-        def geo(y, right=right):
-            zt = _rental_pod_top(y, 1 if right else -1)
-            if right:
-                xo = 0.62 + 0.045 * _smoothstep(0.20, 0.0, y)            # out over the recoil starter
-                # the painted pod carries on up and back over the shroud's front to ~0.2 m behind the middle, at the
-                # roof's height (the studio side and outdoor shots: its rear edge runs up parallel to the protector
-                # hoop's diagonal); behind, only the black roof over the clutch side stays, inboard of ~0.46, and the
-                # shroud's top is open (no skirt hangs over it)
-                yr_ = float(warp_y(y))
-                xo = xo + (POD_R_ROOF_XO - xo) * _smoothstep(POD_R_PAINT_END + 0.02, POD_R_PAINT_END - 0.05, yr_)
-                # in over the engine: one moulding with the roof over the clutch and chain, its top running on
-                # inboard to the skirt over the seat's side (514400663, 515935974: the roof and the louvred skirt
-                # are the pod itself; it stopped at 0.43 over a separate, lower cover and looked like two parts)
-                xi = 0.47 - (0.47 - POD_R_ROOF_XI) * _smoothstep(0.10, -0.10, y)
-                # full-height panel ahead of the engine; at the fan shroud's front the lower edge climbs
-                # steeply to a lip just under the top, leaving the whole shroud, recoil starter,
-                # carburettor and filter open below the roof (side-right.jpg)
-                yr = float(warp_y(y))
-                zb = 0.10 + (zt - 0.05 - 0.10) * _smoothstep(-POD_R_OPEN[0], -POD_R_OPEN[1], -yr)
-                dy = y - GX_Y                     # and arches over the recoil starter, which stays in view
-                if abs(dy) < RECOIL_CLEAR:
-                    zb = max(zb, RECOIL_Z + math.sqrt(RECOIL_CLEAR ** 2 - dy * dy))
-            else:
-                xo, xi, zb = 0.635 - 0.015 * (y - y0) / (y1 - y0), 0.47, 0.10     # a narrow rail (sidepod-ballast-fuel.jpg)
-            return xo, xi, zt, zb
 
-        def side_sec(y):
-            xo, xi, zt, zb = geo(y)
-            zb = min(zb, zt - 0.035)
-            pts = [(xi + 0.01, y, zb + 0.012), (xo - 0.02, y, zb), (xo, y, zb + 0.02), (xo + 0.004, y, (zb + zt) / 2),
-                   (xo, y, zt - 0.025), (xo - 0.012, y, zt)]
-            if right and y < 0.0:        # over the engine: no floor across, just the outer lip
-                pts[0] = (xo - 0.012, y, zb + 0.012)
-            return [(side * a, b, c) for a, b, c in pts]
+# The right pod as one moulding (the paddock shot 514277469, the studio side, outdoor and rear 3/4 shots, the user):
+# from the front a plain, nearly constant section (the outer face, a rounded top and the inner wall beside the seat),
+# then, over the engine, two shells side by side (_pod_shell). Holes, all through: a round one in the outer face, a
+# rectangle near the top of the cover with a moulded grab handle beside it, a thin slot higher up, and a grid of six in
+# the inner wall. Real y.
+POD_R_HOLE_SIDE = (-0.044, 0.269, 0.023)                    # the round hole: real y, height over the frame, radius
+POD_R_HOLE_TOP = ((-0.185, -0.150), (0.355, 0.410))         # the cover's hole: real y range, x range
+POD_R_SLOT = ((-0.300, -0.245), (0.330, 0.342))             # the thin slot: real y range, x range
+POD_R_HANDLE = (-0.150, 0.300)                              # the grab handle: real y, x
+POD_R_GRID = ([(-0.085, -0.110), (-0.120, -0.145), (-0.155, -0.180)], [(0.30, 0.46), (0.54, 0.70)])
+# (the grid's columns in real y, its rows as shares of the inner wall's height from the top down)
 
-        def top_sec(y):
-            xo, xi, zt, zb = geo(y)
-            # the right pod's top rises to its inner edge beside the seat, up to the seat's rim (the studio cockpit and
-            # outdoor shots: it dropped 4 cm towards the seat)
-            lift = 0.06 * _smoothstep(0.15, -0.05, float(warp_y(y))) if right else 0.0
-            pts = [(xo - 0.012, y, zt), (xo - 0.05, y, zt + 0.004 + 0.3 * lift), ((xo + xi) / 2, y, zt - 0.008 + 0.7 * lift),
-                   (xi + 0.02, y, zt - 0.026 + lift), (xi, y, zt - 0.04 + lift)]
-            if not right:
-                # the left pod's top (514252952, seat-adjust-bracket.jpg): a rounded rim outboard, the top sloping a little
-                # down to the inner edge, and at the rear end the fuel filler's round hole (POD_L_BOWL) going straight
-                # down, its edge only just rounded (sampled ~1 cm across so the hole stays round)
-                mid = np.linspace(0.600, 0.485, 13)
-                pts = ([(xo - 0.012, 0.0), (xo - 0.035, 0.004)] + [(float(q), 0.003 - 0.015 * (0.600 - q) / 0.115) for q in mid]
-                       + [(xi + 0.004, -0.022), (xi, -0.04)])
-                bx, by, ax_, ay_, depth = POD_L_BOWL
-                out = []
-                for k_, (px, dz) in enumerate(pts):
-                    rr = math.hypot((px - bx) / ax_, (y - by) / ay_)
-                    if k_ < len(pts) - 1:
-                        dz += -depth * _smoothstep(1.0, 0.86, rr)
-                    out.append((side * px, y, zt + dz))
-                return out
-            return [(side * a, b, c) for a, b, c in pts]
 
-        m, _ = _section_loft(side_sec, ys, cap=False)
-        if side < 0:
-            m.faces = [tuple(reversed(f)) for f in m.faces]
-        n = len(ys) * 6
-        _uv_from(m, m.verts[:n, 1] * side, m.verts[:n, 2], ATLAS[key], (-0.52, 0.36), (0.06, 0.46))
-        if right:       # the outer side ends at the air cleaner cut
-            keep = [i for i, f in enumerate(m.faces) if m.verts[list(f)].mean(0)[1] > POD_CUT_Y]
-            # (the real cone-filter kart has it cut too: from behind, nothing stands over the carburettor and filter
-            # outboard of the louvres; the roof's inner part runs on back to POD_R_END)
-            m.faces, m.uvs = [m.faces[i] for i in keep], [m.uvs[i] for i in keep]
-        # the pods are closed hollow mouldings: cap both ends over the whole section (side + top + inner); the
-        # right one's rear cap closes the air cleaner cut's front face
-        caps = []
-        for y, front in ((ys[-1], True), (POD_CUT_Y if right else ys[0], False)):
-            ring = side_sec(y) + top_sec(y)[1:]
-            v = np.array(ring)
-            f = tuple(range(len(ring)))
-            cap = ml.Mesh(v, [f], [tuple((0.5, 0.5) for _ in f)], smooth=False)
-            c = v.mean(0)
-            nrm = np.cross(v[1] - v[0], v[2] - v[0])
-            want = np.array([0, 1.0, 0]) if front else np.array([0, -1.0, 0])
-            if nrm @ want < 0:
-                cap.faces = [tuple(reversed(f))]
-            caps.append(cap)
-        sc.add("pod_caps_" + ("R" if right else "L"), "black_plastic", ml.merge(caps))
-        m.modifiers = [("subsurf", 1), ("solidify", 0.004)]
-        m.sharp_angle = 85
-        if right:
-            # behind the painted shell's end the roof's side skirt is plain black plastic (the studio side shot)
-            yc = [float(warp_y(m.verts[list(f)].mean(0)[1])) for f in m.faces]
-            m.faces, m.uvs = ([f for f, q in zip(m.faces, yc) if q >= POD_R_PAINT_END - 0.03],
-                              [u for u, q in zip(m.uvs, yc) if q >= POD_R_PAINT_END - 0.03])
-        sc.add("sidepod_" + ("R" if right else "L"), "body_livery", m)
-        sc.panels[key] = dict(u=(-0.52, 0.36), v=(0.06, 0.46), front=side, kind="rental",
-                              top=[(float(y), float(geo(y)[2])) for y in ys],
-                              bottom=[(float(y), float(min(geo(y)[3], geo(y)[2] - 0.035))) for y in ys])
+def _pod_shell(sc, side):
+    """A side pod as one smooth moulding, built on the right (x > 0) and mirrored for the left. The left is the plain pod:
+    its outer face, a rounded top rising gently to its rear end (POD_L_TOP), the fuel filler's round well in that end
+    (POD_L_BOWL) and its inner wall beside the seat; its ballast box and filler cap are _pod_left_fittings'. The right
+    (see POD_R_*) carries on over the engine as two shells and has its holes. Its sections run from the outer face's bottom edge up over
+    the top and down the inner wall: N_O points on the outer face, N_T across the top, N_I down the inner wall, each
+    part resampled evenly, the holes cut out by cell. Painted with the livery (u: real y, v: the distance round the
+    section from the outer top corner, the outer face negative). (It was four parts: an outer shell, a top, an inner
+    wall and a skirt over the engine, with abrupt changes where they met, and slotted louvres.)"""
+    N_O, N_T, N_I = 30, 36, 22
+    right = side > 0
+    key = "pod_R" if right else "pod_L"
+    y0, y1 = (float(unwarp_y(POD_R_END)) if right else -0.34), 0.30
+    END_R = 0.022                                    # (the front end square in plan, its corners rounded)
 
-        top, _ = _section_loft(top_sec, ys, cap=False)
-        if side < 0:
-            top.faces = [tuple(reversed(f)) for f in top.faces]
-        k = len(top_sec(ys[0]))
-        u = [((y1 - y) if right else (y - y0)) / 0.64 for y in ys]     # letters' tops face outwards
-        # v by the distance in from the outer edge, scaled to the pod's width at the front (there it's the row
-        # order 1, 0.85, 0.5, 0.15, 0): where the right pod's roof widens over the engine its inner part
-        # stays black and the red decal on its outer part (514400663; one v per row stretched the decal across)
-        def vrow(idx):
-            xo_ = geo(ys[idx // k])[0]
-            if right and float(warp_y(ys[idx // k])) < POD_R_PAINT_END:
-                return 0.0                       # the roof over the engine is plain black
-            if not right:                        # the left pod's inner edge and the fuel bowl are black
-                q = top.verts[idx]
-                bx, by, ax_, ay_, _ = POD_L_BOWL
-                if math.hypot((abs(q[0]) - bx) / ax_, (q[1] - by) / ay_) < 1.03:
-                    return 0.95                  # (the black past the decal's outer edge: from 0 the walls crossed the
-                    # gold pinstripe's row and came out streaked)
-                if abs(q[0]) < 0.49:
-                    return 0.0
-            return max(0.0, min(1.0, 1.0 - (xo_ - abs(top.verts[idx][0])) / 0.15 * 0.95))
-        def in_hole(f):                          # a face of the left pod's fuel filler hole: black at every corner
-            if right:
-                return False
-            c = top.verts[list(f)].mean(0)
-            bx, by, ax_, ay_, _ = POD_L_BOWL
-            return math.hypot((abs(c[0]) - bx) / ax_, (c[1] - by) / ay_) < 1.16
-        top.uvs = [tuple((u[idx // k], 0.95 if in_hole(f) else vrow(idx)) for idx in f) for f in top.faces]
-        if right:
-            # cut away from the air cleaner out to the side (onboard shot): the top ran through the box
-            c = [top.verts[list(f)].mean(0) for f in top.faces]
-            keep = [i for i, q in enumerate(c) if not (q[0] > POD_CUT_X and q[1] < POD_CUT_Y)]
-            top.faces, top.uvs = [top.faces[i] for i in keep], [top.uvs[i] for i in keep]
-        top.modifiers = [("subsurf", 1), ("solidify", 0.004)]
-        top.sharp_angle = 85
-        sc.add("pod_top_" + ("R" if right else "L"), "pod_stripe", top)
+    def smooth(f, w=0.035):                       # a moving average along the pod: no kinks where its shape changes
+        return lambda y: float(np.mean([f(y + d) for d in np.linspace(-w, w, 7)]))
 
-        # inner wall with louvres, over the cockpit only
-        yw = [y for y in ys if y >= 0.0] if right else list(ys)
-        wall = ml.loft([[top_sec(y)[-1], side_sec(y)[0]] for y in yw], closed=False)
-        wall.smooth = False
-        f0 = wall.faces[0]       # single sided: it must face the cockpit (it showed through on the right)
-        if np.cross(wall.verts[f0[1]] - wall.verts[f0[0]], wall.verts[f0[2]] - wall.verts[f0[0]])[0] * side > 0:
-            wall.faces = [tuple(reversed(f)) for f in wall.faces]
-            wall.uvs = [tuple(reversed(u)) for u in wall.uvs]
-        sc.add("pod_inner_" + ("R" if right else "L"), "black_plastic", wall)
-        slots = []
-        for kk in range(6):
-            y = 0.12 + 0.027 * kk
-            hi, lo = np.array(top_sec(y)[-1]), np.array(side_sec(y)[0])
-            tall = min(0.07, 0.6 * (hi[2] - lo[2]))
-            if tall < 0.03:           # the right pod's low front: no room for louvres
-                continue
-            mid = lo + (hi - lo) * 0.55 + (-side * 0.003, 0, 0)
-            slots.append(ml.box((0, 0, 0), (0.004, 0.009, tall)).transformed(ml.frame(mid, (side, 0, 0), (0, 1, 0))))
-        if slots:
-            sc.add("pod_louvres_" + ("R" if right else "L"), "grip_black", ml.merge(slots))
+    # Two shells merged side by side (the user; the reflections in the paddock and studio shots): outboard the pod itself
+    # carried on back, its top a band rising gently to the rear (zt, POD_R_TOP_OUTER), and inboard of it, from beside the
+    # seat's front back, the engine's big rounded cover (zd, POD_R_TOP: a steep front ~10 cm tall, then flat), a shallow
+    # valley where they meet; at the back both tops end at the same height.
+    def eng_top(y):                               # the engine's top outboard of x 0.42 (shroud, head, rocker cover)
         if not right:
-            _pod_left_fittings(sc, top_sec)
+            return 0.0
+        return float(np.interp(float(warp_y(y)), ENG_TOP_R[0][::-1], ENG_TOP_R[1][::-1]))
+
+    def floor_(y):                                # the top 5 cm over it: the band's foot ~2 cm clear, the band 3 cm
+        return eng_top(y) + 0.05 if right else 0.0
+
+    # the band's lowest foot: clear of the fan housing, the grip and the head, never dropping again towards the rear
+    # (following the engine's own bumps, the band's edges and top came out lumpy); and its top over that
+    yg = np.arange(y0 - 0.01, y1 + 0.011, 0.004)[::-1]                 # front to rear
+    clr = np.maximum.accumulate([max(_gx_clear_z(y), eng_top(y) + 0.02) for y in yg]) if right else np.zeros(len(yg))
+    tops = np.maximum.accumulate([max(float(np.interp(float(warp_y(y)), POD_R_TOP_OUTER[0][::-1], POD_R_TOP_OUTER[1][::-1])),
+                                      floor_(y), c + 0.03) for y, c in zip(yg, clr)]) if right else clr
+    for i in range(len(tops) - 2, -1, -1):        # (rising no steeper than 1 in 2: it stepped up over the housing's front)
+        tops[i] = max(tops[i], tops[i + 1] - 0.5 * (yg[i] - yg[i + 1]))
+    k_ = np.ones(9) / 9
+    tops = np.convolve(np.pad(tops, 4, mode="edge"), k_, mode="valid")
+
+    def clear_(y):
+        return float(np.interp(y, yg[::-1], clr[::-1]))
+
+    def zt(y):
+        if not right:                             # the left pod's top, POD_L_TOP
+            return _rental_pod_top(y, -1)
+        return float(np.interp(y, yg[::-1], tops[::-1]))
+
+    def zd(y):
+        return _rental_pod_top(y, 1) if right else 0.0
+
+    def dome(y):                                  # 0 ahead of the cover .. 1 beside it
+        return _smoothstep(-0.05, -0.12, float(warp_y(y))) if right else 0.0
+
+    def lift(y):
+        return 0.03 * _smoothstep(0.15, -0.05, float(warp_y(y))) if right else 0.0
+
+    def merge_(y):                                # 0 .. 1 where the outer band has drawn in and become the cover's side
+        # (the cockpit shot 515935974: behind the stripe the pod's outer part ends and the cover alone runs on to the
+        # slotted rear wall, the engine's top open beside it; the band ran on as a rail with a valley inside it)
+        return _smoothstep(POD_R_PAINT_END + 0.06, POD_R_PAINT_END - 0.08, float(warp_y(y))) if right else 0.0
+
+    def xo(y):
+        if not right:                             # in line with the tyres, narrowing a little to the front
+            return 0.642 - 0.012 * (y - y0) / (y1 - y0)
+        x = 0.61                                   # (the studio front shot: ~8 cm inside the protector; it bulged to 0.665)
+        return x + (POD_R_ROOF_XO - x) * _smoothstep(POD_R_PAINT_END + 0.06, POD_R_PAINT_END - 0.10, float(warp_y(y)))
+
+    def xi(y):
+        if not right:                             # (the studio photos' point cloud, tools/dev/recon_align.py: its inner
+            return 0.43                           # wall ~0.43 out; at 0.47 the pod was too thin, the user; the seat-side
+                                                  # photos had it at ~0.36: then too wide, the user; about the fuel well's width)
+        return 0.43 - (0.43 - POD_R_ROOF_XI) * _smoothstep(0.12, -0.12, y)        # (the left pod's width ahead: 0.47)
+
+    def zb(y):
+        if not right:                             # a narrow rail all along (sidepod-ballast-fuel.jpg)
+            return 0.085
+        yr = float(warp_y(y))
+        z = 0.10 + (zt(y) - 0.045 - 0.10) * _smoothstep(-POD_R_OPEN[0], -POD_R_OPEN[1], -yr)
+        hy_, hz, hr = POD_R_HOLE_SIDE                # (the face reaches ~1.5 cm under the round hole all round it)
+        z = min(z, hz - hr - 0.015 + 3.0 * max(0.0, abs(yr - hy_) - hr - 0.02))
+        # (over the fan housing the face is a band above it, a clear gap between: the studio side and paddock shots)
+        return min(max(z, clear_(y)), zt(y) - 0.03)
+
+    y_lv = float(unwarp_y(-0.36))
+
+    def ztop(y):                                  # the inner shell's crown: the pod's own top ahead, the cover beside it
+        return max(zt(y) - 0.008 + 0.7 * lift(y), zd(y))
+
+    def zbi(y):                                   # the inner wall's foot: the floor beside the seat, higher over the clutch
+        if not right:
+            return 0.112
+        z = 0.112 + (min(0.235, ztop(y) - 0.14) - 0.112) * _smoothstep(0.04, -0.08, y)
+        top = ztop(y) - 0.045 - 0.012
+        return z + (top - z) * _smoothstep(y_lv + 0.005, y_lv - 0.025, y)
+
+    zt_s = smooth(zt, 0.02)
+    zc_s = smooth(ztop, 0.008)                    # (the cover's steep front kept sharp)
+    lift_s, xo_s, xi_s, zb_s, zbi_s, dome_s, floor_s, merge_s = (smooth(f) for f in (lift, xo, xi, zb, zbi, dome, floor_,
+                                                                                     merge_))
+
+    def keypts(y, square=False):
+        a, b, o, i_, l_, zi, c, w = zt_s(y), zb_s(y), xo_s(y), xi_s(y), lift_s(y), zbi_s(y), zc_s(y), dome_s(y)
+        r = merge_s(y)
+        a = a + (max(c, a) - a) * r               # (the band up to the cover's top as it becomes its side)
+        b = min(b, a - 0.03)
+        h = a - b                                 # (a short band over the engine: no bulge, it folded back on itself)
+        outer = ([(o - 0.02, b), (o + 0.004, b + 0.5 * h)] if h > 0.07 else [(o - 0.012, b)]) +                 [(o, a - min(0.025, 0.4 * h)), (o - 0.012, a)]
+        # the outer band's rounded top, a shallow crease where the cover meets it, the cover's crown, its rounded inner
+        # edge (the crease was a 2-3 cm valley: lumpy, the user)
+        xv = max(o - 0.115, i_ + 0.09)
+        zv = max(min(a, c) + (abs(c - a) * 0.35) - 0.008 * w * (1 - r), floor_s(y))
+        top = [(o - 0.012, a), (o - 0.045, a + 0.002 + 0.3 * l_ * (1 - w)), (xv, zv),
+               ((xv + i_) / 2, c + 0.003 * w), (i_ + 0.03, c - 0.015), (i_, c - 0.04)]
+        inner = [(i_, c - 0.045), (i_ - 0.002, (c - 0.045 + zi) / 2), (i_ + 0.01, zi)]
+        if not right or square:                   # the left pod is nearly square: a flat top, upright sides, small rounds
+            # (the right pod's front is the same moulding, square too, the user: "the pod a little extended, the same top")
+            # (the studio front shot, outlined over its reflections: the outer face leans in to a broad rounded top
+            # corner ~4 cm inboard of its foot; it stood upright with a tight corner and showed wider)
+            # (and the top flat, its corners tight: the user, the same shot; with broad rounds it read as a rounded top)
+            outer = [(o - 0.012, b), (o + 0.002, b + 0.35 * (a - b)), (o - 0.016, a - 0.03), (o - 0.03, a - 0.007),
+                     (o - 0.040, a)]
+            top = [(o - 0.040, a), (o - 0.048, a), ((o + i_) / 2, a), (i_ + 0.016, a),
+                   (i_ + 0.005, a - 0.005), (i_, a - 0.018)]
+            inner = [(i_, a - 0.018), (i_ - 0.001, (a - 0.018 + zi) / 2), (i_ + 0.004, zi)]
+        return outer, top, inner
+
+    def resample(pts, n):
+        p = ml.catmull(np.array(pts), 8)
+        d = np.r_[0, np.cumsum(np.linalg.norm(np.diff(p, axis=0), axis=1))]
+        t = np.linspace(0, d[-1], n)
+        return np.c_[np.interp(t, d, p[:, 0]), np.interp(t, d, p[:, 1])], t
+
+    def section(y):
+        outer, top, inner = keypts(y)
+        po, to = resample(outer, N_O)
+        pt_, tt = resample(top, N_T)
+        pi_, ti = resample(inner, N_I)
+        w = dome_s(y) if right else 1.0
+        if w < 1.0:                               # the right pod ahead of the engine's cover: the left pod's square section
+            so, st, si = keypts(y, square=True)
+            (qo, uo), (qt, ut), (qi, ui) = resample(so, N_O), resample(st, N_T), resample(si, N_I)
+            po, pt_, pi_ = (q * (1 - w) + p * w for q, p in ((qo, po), (qt, pt_), (qi, pi_)))
+            to, tt, ti = (q * (1 - w) + p * w for q, p in ((uo, to), (ut, tt), (ui, ti)))
+        if not right:                             # the fuel filler's round well straight down into the rear end's top
+            bx, by, ax_, ay_, depth = POD_L_BOWL
+            for q in range(1, len(pt_) - 1):
+                rr = math.hypot((pt_[q, 0] - bx) / ax_, (y - by) / ay_)
+                pt_[q, 1] -= depth * _smoothstep(1.0, 0.86, rr)
+        pts = np.r_[po, pt_[1:], pi_[1:]]
+        v = np.r_[to - to[-1], tt[1:], tt[-1] + ti[1:]]          # 0 at the outer top corner
+        # the front end closes round, a moulded nose: the section shrinks towards its middle over the last 4 cm on a
+        # quarter circle (a flat cap on the full section left spikes at its foot, the user)
+        t = (y - (y1 - END_R)) / END_R
+        if t > 0:
+            e = 0.6 * (1 - math.sqrt(max(0.0, 1 - min(t, 1.0) ** 2)))
+            c = np.array([pts[:, 0].mean(), (pts[:, 1].max() + pts[:, 1].min()) / 2])
+            pts = pts + (c - pts) * e
+        return [(x, y, z) for x, z in pts], v
+
+    # sections every 6 mm (every 3 mm over the round hole), with rows on the holes' ends
+    yr_edges = [POD_R_HOLE_SIDE[0] - POD_R_HOLE_SIDE[2], POD_R_HOLE_SIDE[0] + POD_R_HOLE_SIDE[2], *POD_R_HOLE_TOP[0],
+                *POD_R_SLOT[0], *[e for c in POD_R_GRID[0] for e in c]]
+    hy, span = float(unwarp_y(POD_R_HOLE_SIDE[0])), 0.03
+    if not right:                                 # (dense over the fuel well)
+        yr_edges = []
+        hy, span = POD_L_BOWL[1], POD_L_BOWL[3] + 0.01
+    ys = np.r_[np.arange(y0, y1, 0.006), y1, [float(unwarp_y(e)) for e in yr_edges], np.arange(hy - span, hy + span, 0.003),
+               y1 - END_R * (1 - np.cos(np.linspace(0, math.pi / 2, 12)))]       # (dense round the front end)
+    ys = np.unique(np.round(ys, 5))
+    secs, vs = zip(*[section(y) for y in ys])
+    k = len(secs[0])
+    m = ml.loft(list(secs), closed=False)
+    V = m.verts
+    yr_all = np.array([float(warp_y(y)) for y in ys]).repeat(k)
+    U_R, V_R = (-0.58, 0.40), (-0.40, 0.62)
+    if not right:                                 # (u runs front to rear on the left: its lettering reads from outside)
+        yr_all, U_R = -yr_all, (-0.40, 0.58)
+    _uv_from(m, yr_all, np.concatenate(vs), ATLAS[key], U_R, V_R)
+
+    nO, nT = N_O, N_O + N_T - 1                   # the top's first and last point in a section
+    drop = set()
+    for fi, f in enumerate(m.faces):
+        j = min(f) % k
+        c = V[list(f)].mean(0)
+        yr = float(warp_y(c[1]))
+        if not right:
+            continue
+        if j < nO - 1:                                           # the outer face
+            hy_, hz, hr = POD_R_HOLE_SIDE
+            if ((yr - hy_) / hr) ** 2 + ((c[2] - hz) / hr) ** 2 < 1.0:
+                drop.add(fi)
+            if c[0] > POD_CUT_X and c[1] < POD_CUT_Y and c[2] > zt(c[1]) - 0.06:
+                drop.add(fi)
+        elif j < nT - 1:                                         # the top
+            for (ya, yb), (xa, xb) in (POD_R_HOLE_TOP, POD_R_SLOT):
+                if ya < yr < yb and xa < c[0] < xb:
+                    drop.add(fi)
+            if c[0] > POD_CUT_X and c[1] < POD_CUT_Y:            # the air cleaner box stands up through the hood
+                drop.add(fi)
+        else:                                                    # the inner wall
+            share = (j - (nT - 1) + 0.5) / (N_I - 1)
+            for ya, yb in POD_R_GRID[0]:
+                for ra, rb in POD_R_GRID[1]:
+                    if yb < yr < ya and ra < share < rb:
+                        drop.add(fi)
+    keep = [i for i in range(len(m.faces)) if i not in drop]
+    # the holes' edges: each vertex shared by a cut and a kept face moved onto the hole's true outline (a circle, the
+    # rectangles), along its own section (it followed the cells: a stepped edge, the user)
+    cut_v = {v for i in drop for v in m.faces[i]}
+    kept_v = {v for i in keep for v in m.faces[i]}
+    V = m.verts.copy()
+    S = m.verts.reshape(len(ys), k, 3)
+
+    def along_section(i, j0, j1, coord, value):              # the point of section i (points j0..j1) where coord = value
+        p = S[i, j0:j1 + 1]
+        q = p[:, coord]
+        order = np.argsort(q)
+        return np.array([np.interp(value, q[order], p[order, a]) for a in range(3)])
+
+    for vi in cut_v & kept_v:
+        i, j = divmod(vi, k)
+        p = V[vi]
+        yr = float(warp_y(p[1]))
+        if j <= nO - 1:                                          # the round hole in the outer face
+            hy_, hz, hr = POD_R_HOLE_SIDE
+            d = np.array([yr - hy_, p[2] - hz])
+            if np.linalg.norm(d) > 2 * hr:
+                continue
+            d = d / max(np.linalg.norm(d), 1e-9) * hr
+            ii = int(np.argmin(np.abs(ys - float(unwarp_y(hy_ + d[0])))))
+            q = along_section(ii, 0, nO - 1, 2, hz + d[1])
+            V[vi] = (q[0], float(unwarp_y(hy_ + d[0])), q[2])
+        elif j <= nT - 1:                                        # the hood's hole and slot
+            for (ya, yb), (xa, xb) in (POD_R_HOLE_TOP, POD_R_SLOT):
+                if ya - 0.015 < yr < yb + 0.015 and xa - 0.015 < p[0] < xb + 0.015:
+                    # onto the rectangle's nearer side; at its ends, along them
+                    x = (xa if p[0] < (xa + xb) / 2 else xb) if ya + 1e-4 < yr < yb - 1e-4 else min(max(p[0], xa), xb)
+                    V[vi] = along_section(i, nO - 1, nT - 1, 0, x)
+                    break
+    m.verts = V
+    m.faces, m.uvs = [m.faces[i] for i in keep], [m.uvs[i] for i in keep]
+    mid = next(q for q in m.faces if nO + 2 < min(q) % k < nT - 3)   # faces out of the moulding: the top's point up
+    if np.cross(V[mid[1]] - V[mid[0]], V[mid[2]] - V[mid[0]])[2] < 0:
+        m.faces = [tuple(reversed(q)) for q in m.faces]
+        m.uvs = [tuple(reversed(u)) for u in m.uvs]
+    m.modifiers = [("subsurf", 1), ("solidify", 0.004)]
+    m.sharp_angle = 85
+    flip = ml.Mesh.mirrored_x if not right else (lambda mesh: mesh)
+    sc.add("sidepod_" + key[-1], "body_livery", flip(m))
+    caps = []                                     # both ends closed, the section's foot by a straight line
+    for y, want in ((ys[-1], 1.0), (ys[0], -1.0)):
+        ring = np.array(section(y)[0])
+        cap = ml.Mesh(ring, [tuple(range(len(ring)))], [tuple((0.5, 0.5) for _ in ring)], smooth=False)
+        nrm = np.cross(ring[len(ring) // 3] - ring[0], ring[2 * len(ring) // 3] - ring[0])
+        if nrm[1] * want < 0:
+            cap.faces = [tuple(reversed(cap.faces[0]))]
+        caps.append(cap)
+    sc.add("pod_caps_" + key[-1], "black_plastic", flip(ml.merge(caps)))
+    sc.panels[key] = dict(u=U_R, v=V_R, kind="rental2", front=side,
+                          secs=[(float(warp_y(y)), [float(x) for x in vs[n][:nO]],
+                                 [float(q[2]) for q in secs[n][:nO]], float(vs[n][nT - 1]), float(vs[n][-1]))
+                                for n, y in enumerate(ys) if n % 3 == 0],
+                          top=[(float(y), float(zt(y))) for y in ys[::6]],
+                          bottom=[(float(y), float(zb(y))) for y in ys[::6]])
+    if not right:
+        def top_sec(y):                           # the top's points at y, outer edge to inner edge, on the left
+            return [(-x, y_, z) for x, y_, z in section(y)[0][nO - 1:nT]]
+        _pod_left_fittings(sc, top_sec)
+        return
+    # the grab handle beside the hood's hole: a moulded loop standing on the top
+    hy_ = float(unwarp_y(POD_R_HANDLE[0]))
+    hx = POD_R_HANDLE[1]
+    # (square to the hood's surface there, which slopes both ways: it stood upright, the user)
+    def surf(y):                                 # the top's point at x = hx on the section at y
+        tp = np.array(section(y)[0])[nO - 1:nT]
+        order = np.argsort(tp[:, 0])
+        return np.array([hx, y, float(np.interp(hx, tp[order, 0], tp[order, 2]))])
+
+    def surf_x(x):
+        tp = np.array(section(hy_)[0])[nO - 1:nT]
+        order = np.argsort(tp[:, 0])
+        return np.array([x, hy_, float(np.interp(x, tp[order, 0], tp[order, 2]))])
+
+    c = surf(hy_)
+    along = surf(hy_ + 0.01) - surf(hy_ - 0.01)
+    across = surf_x(hx + 0.01) - surf_x(hx - 0.01)
+    along /= np.linalg.norm(along)
+    nrm = np.cross(across, along)
+    nrm /= np.linalg.norm(nrm)
+    if nrm[2] < 0:
+        nrm = -nrm
+    loop = [c - along * 0.024 - nrm * 0.004, c - along * 0.02 + nrm * 0.019, c + along * 0.02 + nrm * 0.019,
+            c + along * 0.024 - nrm * 0.004]
+    sc.add("pod_handle_R", "black_plastic", ml.tube(loop, 0.006, 10, 0.012))
 
 
 def _pod_left_fittings(sc, top_sec):
@@ -1992,14 +2589,15 @@ def _pod_left_fittings(sc, top_sec):
     # knurled top standing ~1.5 cm over the pod's top (514252952; it sat 2 cm under it), and a second aluminium disc
     # behind it on the floor (the breather)
     floor_z = top_at(-bx, by)
-    cx, cy = -(bx + 0.008), by + 0.030
-    h = top_at(cx, by + ay_ + 0.01) - floor_z + 0.004 + 0.015          # to ~1.5 cm over the pod's top
+    cx, cy = -bx, by - 0.034              # (the two close together, the cap behind the breather: the user)
+    h = 0.036                                          # (a short knurled cap, ~3 cm over the floor: the user; it reached the pod's top)
+    # (a fat knurled cylinder standing on the well's floor, seat-adjust-bracket.jpg; it was a disc on a thin neck)
     sc.add("fuel_cap", "aluminium", ml.lathe(
-        [(0.0, 0.0), (0.017, 0.0), (0.017, h - 0.028), (0.026, h - 0.026), (0.027, h - 0.008), (0.025, h - 0.002),
-         (0.019, h), (0.0, h)], 28, origin=(cx, cy, floor_z - 0.004), axis=(0, 0, 1), closed_ends=True))
+        [(0.0, 0.0), (0.031, 0.0), (0.031, h - 0.008), (0.029, h - 0.002), (0.023, h), (0.0, h)], 28,
+        origin=(cx, cy, floor_z - 0.004), axis=(0, 0, 1), closed_ends=True))
     sc.add("fuel_vent", "aluminium", ml.lathe(
-        [(0.0, 0.0), (0.022, 0.0), (0.022, 0.020), (0.020, 0.024), (0.0, 0.024)], 24,
-        origin=(cx + 0.020, cy - 0.058, floor_z - 0.004), axis=(0, 0, 1), closed_ends=True))
+        [(0.0, 0.0), (0.029, 0.0), (0.029, 0.0045), (0.027, 0.006), (0.0, 0.006)], 24,     # (a pressure plug ~2 mm proud of the floor: the user)
+        origin=(cx, cy + 0.068, floor_z - 0.004), axis=(0, 0, 1), closed_ends=True))
 
     # the ballast holder: a box open at the top, on the floor plate, its top just under the pod top's inner edge
     def box_top(y):
@@ -2159,9 +2757,10 @@ def _pedals_rental(sc):
 
 # v2's exhaust opening in the rear cover's face: half width (the middle four section columns, 0.0943) and its top
 # edge; the bottom edge is the dipped row under it (~0.124). The twin tips' centre height, central in it.
-# the twin tips sit right under the number plate (the user, the studio rear and rear 3/4 shots): 2.5 cm higher than
-# first drawn, with the opening they come out of (EXH_DZ raises it in the middle of the rear face only)
-EXH_DZ = 0.025
+# the twin tips sit right under the number plate (the user, the studio rear and rear 3/4 shots), ~5 cm over the
+# protector's top rail (rear.jpg). EXH_DZ raises them with the opening they come out of in the middle of the rear face
+# only; they were 2.5 cm higher, under a plate 3 cm higher (REAR_TOP)
+EXH_DZ = 0.0
 EXH_HOLE = (0.095, 0.192 + EXH_DZ)
 EXH_TIP_Z = 0.158 + EXH_DZ
 # v2 rear cover, measured on the photos (rear.jpg with its camera solved from the protector's rails, the tyres
@@ -2169,22 +2768,34 @@ EXH_TIP_Z = 0.158 + EXH_DZ
 # the 2 cm ride, photo y plus the 4 cm wheelbase stretch):
 # - the top across the back (rear view), |x| -> z: the lip under the plate low in the middle, a ridge along each
 #   side of the deck, a valley outboard of it (the latches), the hump over the tyre, rounding down over its
-#   shoulder at the end
-REAR_TOP = ((0.0, 0.322), (0.24, 0.322), (0.258, 0.324), (0.274, 0.340), (0.29, 0.369), (0.31, 0.369),
-            (0.325, 0.351), (0.345, 0.326), (0.377, 0.308), (0.408, 0.322), (0.44, 0.330), (0.471, 0.335),
-            (0.503, 0.341), (0.534, 0.343), (0.566, 0.341), (0.585, 0.337), (0.60, 0.326))
+#   shoulder at the end. All 3 cm lower than first measured there: the studio side and pit-lane shots, their
+#   cameras solved on the wheels to 3.5 / 4.4 px, put the fender's top ~0.31 and the lip ~0.29 (the rear shot's
+#   camera is solved to 10 px, partly on the cover itself)
+REAR_TOP = ((0.0, 0.292), (0.24, 0.292), (0.258, 0.294), (0.274, 0.302), (0.29, 0.312), (0.31, 0.312),
+            (0.325, 0.304), (0.345, 0.292), (0.377, 0.278), (0.400, 0.292), (0.423, 0.300), (0.446, 0.305),
+            (0.469, 0.311), (0.492, 0.313), (0.515, 0.311), (0.529, 0.307), (0.540, 0.296))
 # The outer corners stay high and turn over tightly into the turned-down lip (the studio rear 3/4 shot: boxy corners;
 # they rounded down to 0.295 at the end and looked bulbous).
-# its ends ~0.60 out (rear.jpg: the rear tyres' outer halves stand out past it; it was 0.64, over the whole tyre)
-REAR_HALF = 0.60
+# its ends ~0.545 out (rear.jpg scaled by the rear tyres' outer edges and the plate, and the solved rear camera: the
+# face ends in an upright edge with the tyre's outer 13 cm beside it; it was 0.60 with the hump over the tyre spread
+# out to it, and 0.64 before that, over the whole tyre)
+REAR_HALF = 0.545
 # - over the tyre (side view) the fender follows the tyre round the axle, ~21.5 cm out over the top and behind,
 #   closing in to ~19.5 cm where it meets the upright rear face 18.5 cm behind the axle
 REAR_FENDER_R = 0.215
 REAR_FACE_Y = -0.705     # the rear face, upright, ~4.5 cm behind the tyres
-REAR_PLATE = (0.235, 0.336, 0.082)  # v2: the number plate's bottom, top (just over the lip) and half width: 16.5 x
-                                    # 10 cm (rear.jpg, measured on its solved camera; it was 22 x 12 cm)
+REAR_PLATE = (0.222, 0.105, 0.082)  # v2: the number painted on the rear face over the exhaust: its bottom (the foot of
+                                    # the round), its height up over the round and its half width: 16.5 x 10.5 cm (rear.jpg)
 # v2 rear cover section rows the livery is laid out on (textures._rear_fleet_v2)
 REAR_ROWS = dict(deck_front=2, dish=4, lip=7, groove=9, band_top=10, band_bottom=11, hole_top=12)
+
+
+def _rear_round(zt):
+    """The round from the v2 rear cover's deck down into its rear face, where the top is at zt: its radius and its
+    centre's height (and y: REAR_FACE_Y - 0.008 + r). Seen from the side it rolls over in one big curve (the pit-lane
+    shot, kart 13: the plate bent over it); it was a tight 2 cm lip. ~7-8 cm, ending over the row round the exhaust."""
+    r = min(0.08, zt - 0.222)
+    return r, zt - r
 
 
 def _rear_v2_section(sc, x, half, deck_front):
@@ -2201,11 +2812,13 @@ def _rear_v2_section(sc, x, half, deck_front):
     yb = REAR_FACE_Y
     yf = deck_front(x)
     ztop = float(np.interp(ax, [q[0] for q in REAR_TOP], [q[1] for q in REAR_TOP]))
-    # the narrow ridge along each side of the deck (rear-cover-right.jpg, rear-3q.jpg), as high at the back as
-    # the rear view shows it, a little higher still at its front
+    # the narrow ridge along each side of the deck (rear-cover-right.jpg, rear-3q.jpg): low at the back, only ~2 cm
+    # over the lip, rising to its peak at the front by the seat, which the rear view shows over the lip (the side
+    # studio shot, its camera solved to 3.5 px: nothing of the cover stands over ~0.35 m behind -0.45; the ridge ran
+    # at ~0.39 all along)
     ridge = _smoothstep(0.255, 0.285, ax) * (1.0 - _smoothstep(0.315, 0.345, ax))
     zt = ztop
-    over_tyre = ax > 0.46
+    over_tyre = ax > 0.438
     # the front faces: over the tyre the fender's front edge sweeps down ahead of it to ~0.25 (side-right.jpg; at 0.30
     # it stood tall and boxy there), the tyre's top being ~6 cm further back
     zf = 0.25 if over_tyre else 0.22
@@ -2213,33 +2826,32 @@ def _rear_v2_section(sc, x, half, deck_front):
         zf += 0.04 * _smoothstep(0.255, 0.285, x) * (1 - _smoothstep(0.38, 0.42, x))
     # the deck's front edge: rising from the lip to the seat in the middle (rear-3q.jpg: the web address panel
     # slopes up to the seat), the ridges along its sides higher still at their front (rear-cover-right.jpg)
-    ztf = zt + 0.030 * (1.0 - _smoothstep(0.24, 0.30, ax)) + 0.012 * ridge
+    ztf = zt + 0.030 * (1.0 - _smoothstep(0.24, 0.30, ax)) + 0.030 * ridge
     if x > 0.26:                                     # rises to meet the right pod shell over the engine
         # (to ~0.37 m off the ground: the rear studio shot shows the engine's top over it; at 0.425 it stood up as a
         # wall behind the louvres)
         # outboard of a low shelf ~0.33-0.42 out where the latches sit (the user: they're on the lower area beside
         # the deck, not on top; triangulated 0.31 m off the ground)
-        ztf = ztf + (0.35 - ztf) * _smoothstep(0.44, 0.50, x) * (1 - _smoothstep(0.60, 0.64, x))
-    sunk = 1.0 - _smoothstep(0.24, 0.30, ax)        # the flat deck panel between the ridges, sunk ~2.5 cm
+        ztf = ztf + (0.35 - ztf) * _smoothstep(0.423, 0.467, x)
     ym = (yf + yb) / 2
 
     def pocket(w, depth):                           # the recess in the middle, its wall over two 3 cm columns
         return depth * (1.0 - _smoothstep(w - 0.06, w, ax))
     g = 1.0 - _smoothstep(0.10, 0.15, ax)           # the sill under the exhaust opening dips ~1.5 cm
-    deck = [(yf + 0.012, zf), (yf, ztf - 0.04), (yf - 0.02, ztf),
-            (yf - 0.06, ztf - 0.025 * sunk), (ym, (ztf + zt) / 2 - 0.028 * sunk), (yb + 0.065, zt - 0.020 * sunk),
-            (yb + 0.022, zt + 0.003), (yb + 0.002, zt - 0.014),     # the lip: a tight round, no overhang
-            # the face: upright, ~1 cm convex over its height, turning under at the bottom. In the middle a recess
-            # (rear.jpg): its top edge across at the plate's middle height, ~50 cm wide, narrowing to the tunnel
-            # round the tips ~28 cm wide; the sloping sides of its outline are painted (textures._rear_fleet_v2):
-            # narrowing row by row in the geometry folded the face (it was a narrow box round the plate)
-            # (halfway between the lip and the next row: at a fixed 4.5 cm under the lip it fell below that row
-            # where the top dips, ~0.31 in the valleys, and the face folded there)
-            (yb - 0.008, 0.276 + (zt - 0.014 - 0.276) * 0.5),
-            (yb - 0.010, 0.276),
-            # one even depth from its top edge down past the tips (a narrower tunnel under a wider recess left a
-            # step across the face that the smoothing turned into lumps)
-            (yb - 0.011 + pocket(0.26, 0.030), 0.250),
+    deck = [(yf + 0.012, zf), (yf, max(ztf - 0.04, zf + 0.012)), (yf - 0.02, ztf),
+            # the deck sloping down from the seat straight to its rear edge (the studio rear 3/4 shot: a flat panel
+            # between the ridges, no rim; it dipped ~2.5 cm behind the seat and rose again to a rim at the back,
+            # which smoothed into a wave across the deck)
+            (yf - 0.06, zt + (ztf - zt) * 0.6), (ym, zt + (ztf - zt) * (0.4 - 0.32 * ridge))]
+    # the edge: one big round from the deck down into the upright face (_rear_round), rows 5-10 on it
+    rr, rcz = _rear_round(zt)
+    rcy = yb - 0.008 + rr
+    deck += [(rcy + rr * math.cos(math.radians(th)), rcz + rr * math.sin(math.radians(th)))
+             for th in (90, 108, 126, 144, 162, 180)]
+    deck += [
+            # the face: upright, turning under at the bottom. In the middle a recess (rear.jpg) round the tips ~28 cm
+            # wide under the plate; the sloping sides of its outline are painted (textures._rear_fleet_v2): narrowing
+            # row by row in the geometry folded the face (it was a narrow box round the plate)
             (yb - 0.010 + pocket(0.26, 0.030), 0.212 + EXH_DZ * g),
             # round the tips: clear of the silencer's end plate ~2 cm behind the face; the opening between these
             # two rows a little taller than the tips, as the smoothing draws its edge in (EXH_HOLE)
@@ -2249,7 +2861,9 @@ def _rear_v2_section(sc, x, half, deck_front):
     # over the tyre: the rows from the deck's rear over the top and down behind the tyre on an arc round the axle,
     # closing in from REAR_FENDER_R over the top to where it meets the upright face (side-right.jpg); the arc's top
     # follows the top line, rounding down over the tyre's shoulder at the end (REAR_TOP)
-    b = _smoothstep(0.45, 0.52, ax)
+    # (from 0.47 out: the face stays flat under the outer round sticker, ~0.39-0.47; turning from 0.43 it sheared
+    # the sticker up to 1.8x)
+    b = _smoothstep(0.47, 0.51, ax)
     if b <= 0:
         return [(x, py, pz) for py, pz in deck]
     cy, cz = Y_R, _axle_z(sc)
@@ -2277,9 +2891,8 @@ def _rear_cover_rental(sc):
     across it, bulges out again in a band carrying the four stickers, and steps in to a lower recess where the
     twin exhaust tips come out under the plate; a hump over each rear tyre ~4.5 cm over the middle, rounding
     down over the tyre, whose outer edge stands out past the cover; rubber T-latches on the humps; an open bay
-    on the right for the engine; the fuel filler in the left deck. Its ends stop ~4 cm inside the tyres' outer
-    faces, outboard of the engine's air box. (It was a smooth tub, level across the back; at 0.58 half-width it
-    looked too narrow.)"""
+    on the right for the engine; the fuel filler in the left deck. Its ends stop ~0.545 out, the tyres' outer
+    13 cm showing beside them (rear.jpg). (It was a smooth tub, level across the back; then 0.60 out, too wide.)"""
     v1 = sc.params.get("rear_cover") == "v1"
     half = 0.64 if v1 else REAR_HALF
     # v1 (the rental with the band, onboard frames): the rear face ~4 cm lower with a rounder top lip, and
@@ -2296,7 +2909,7 @@ def _rear_cover_rental(sc):
         if x > 0:   # engine bay: the right pod shell covers it and meets the cover here. The cover's tower beside
             # the deck reaches forward to ~0.47 m behind the middle (real), just behind the carburettor: its upper
             # latch is there (the rear and rear 3/4 studio shots, triangulated); it was cut back to 0.54
-            y = y + (float(unwarp_y(-0.47)) - y) * _smoothstep(0.20, 0.26, x) * (1 - _smoothstep(0.60, 0.63, x))
+            y = y + (float(unwarp_y(-0.47)) - y) * _smoothstep(0.20, 0.26, x)
         return y
 
     def sec(x):
@@ -2376,85 +2989,59 @@ def _rear_cover_rental(sc):
                              marks={k: float(vrow[i]) for k, i in ({} if v1 else REAR_ROWS).items()},
                              cols=[(float(x), [float(c) for c in col]) for x, col in zip(xs, vcol)],
                              colz=[(float(x), [float(q[2]) for q in sec(x)]) for x in xs])
-    if not v1:
-        # the number plate: a flat yellow plate hanging on the rear face over the exhaust (rear.jpg, rear-3q.jpg),
-        # wide at the top with a narrower tab under it. Its face shows the front panel's number plate (the same
-        # yellow and number; textures._panel_fleet): painted on the cover behind it, it showed round its edges
-        z0, z1, pw = REAR_PLATE
-        k = 0.105 / pw                                      # plate metres -> the front plate's (21 cm wide)
-        pp = sc.panels["panel"]
-        tot = pp["v"][1]
-        pv = (tot * 0.61 + tot * 0.93) / 2                  # the front plate's middle (textures._panel_fleet)
-        ph = (z1 - z0) * k                                  # its height on the front plate, keeping the number's shape
-        yp = REAR_FACE_Y - 0.018                       # hung just behind the lip's round, over the recess (at -0.012 it cut into the lip)
-        plate = []
-        # a shield (rear.jpg): rounded top corners, the sides tapering in over its lowest 5.5 cm to 13 cm across at
-        # the bottom (it was a square plate on a narrower tab); one convex outline
-        rc, zs = 0.025, z0 + 0.055
-        outline = [(-0.76 * pw, z0), (0.76 * pw, z0), (pw, zs)]
-        outline += [(pw - rc + rc * math.cos(math.radians(a)), z1 - rc + rc * math.sin(math.radians(a))) for a in (0, 30, 60, 90)]
-        outline += [(-pw + rc + rc * math.cos(math.radians(a)), z1 - rc + rc * math.sin(math.radians(a))) for a in (90, 120, 150, 180)]
-        outline += [(-pw, zs)]
-        for za, zb in ((z0, z1),):
-            pm = ml.loft([[(x, yp, z) for x, z in outline], [(x, yp + 0.004, z) for x, z in outline]],
-                         closed=True, cap_start=True, cap_end=True)
-            pm.smooth = False
-            u0, v0, u1, v1_ = ATLAS["panel"]
-            pu = lambda u: u0 + (u - pp["u"][0]) / (pp["u"][1] - pp["u"][0]) * (u1 - u0)          # noqa: E731
-            pvv = lambda v: v0 + v / tot * (v1_ - v0)                                               # noqa: E731
-            uvs = []
-            for f in pm.faces:
-                pts = pm.verts[list(f)]
-                if np.allclose(pts[:, 1], yp):            # the face looking back: the front plate's print
-                    uvs.append(tuple((pu(-0.006 + px * k), pvv(pv + ((pz - z0) / (z1 - z0) - 0.5) * ph))
-                                     for px, _, pz in pts))
-                else:                                     # edges and back: the plate's yellow
-                    uvs.append(tuple((pu(-0.09), pvv(pv - 0.03)) for _ in f))
-            pm.uvs = uvs
-            plate.append(ml.orient_outward(pm, np.array([0.0, yp + 0.002, (za + zb) / 2])))
-        sc.add("rear_plate", "body_livery", ml.merge(plate))
+    # (the v2's number is painted on the cover over the exhaust: textures._rear_fleet_v2; it was a plate of its own)
     for x in ((-0.045, 0.045) if not v1 else ()):       # the v1 has one exhaust under the cover (_engine_gx)
         # a closed ring section: the tube's inside wall too (it had only the outside and the lip, so in game,
-        # which draws one side of each face, the tips were see-through from behind), and a sooty plug
-        # 4 cm in, so a look down the tip doesn't show the silencer's shiny can. ~5 cm across, 9 cm apart,
-        # standing ~7 cm out behind the cover's face (exhaust.jpg scaled by the plate, rear.jpg; they were
-        # 4.4 cm, 8 cm apart, 2.5 cm out)
-        o = (x, -0.775, EXH_TIP_Z)
-        sc.add("exhaust_tip_%s" % ("L" if x < 0 else "R"), "exhaust",
-               ml.lathe([(0.0228, 0), (0.025, 0), (0.025, 0.105), (0.0228, 0.105), (0.0228, 0)], 18, origin=o,
+        # which draws one side of each face, the tips were see-through from behind), chrome inside and out
+        # (exhaust.jpg: bright all the way in), closed by a dark disc 4.5 cm in, the way into the silencer: deeper, the
+        # silencer's round back cut across the inside of each tip and showed as a second pipe in it (the user)
+        # ~5 cm across, 9 cm apart, standing ~3.5 cm out behind the cover's face, well short of the protector
+        # (the user: at 7 cm out they reached the protector's rear tubes; before that 4.4 cm, 8 cm apart, 2.5 cm out)
+        o = (x, -0.74, EXH_TIP_Z)
+        sc.add("exhaust_tip_%s" % ("L" if x < 0 else "R"), "chrome",
+               ml.lathe([(0.0228, 0), (0.025, 0), (0.025, 0.07), (0.0228, 0.07), (0.0228, 0)], 18, origin=o,
                         axis=(0, 1, 0.0)))
-        plug = ml.lathe([(0.0, 0.04), (0.0233, 0.04)], 18, origin=o, axis=(0, 1, 0.0))
+        plug = ml.lathe([(0.0, 0.045), (0.0233, 0.045)], 18, origin=o, axis=(0, 1, 0.0))
         v, f = plug.verts, plug.faces[0]
         if np.cross(v[f[1]] - v[f[0]], v[f[2]] - v[f[0]])[1] > 0:       # face out of the tip (-y)
             plug.faces = [tuple(reversed(ff)) for ff in plug.faces]
             plug.uvs = [tuple(reversed(u)) for u in plug.uvs]
         sc.add("exhaust_soot_%s" % ("L" if x < 0 else "R"), "engine_black", plug)
-    if not v1:
-        # the flat end plate on the silencer's back that the two tips are welded into (exhaust.jpg), inside the opening
-        # (sooty: bright, it showed as a silver box behind the tips; exhaust.jpg shows a dark recess round them)
-        sc.add("exhaust_tip_plate", "engine_black", ml.box((0.0, -0.6825, EXH_TIP_Z), (0.158, 0.005, 0.060)))
+    # (no plate over the opening: the silencer the tips come out of shows through it, the user; a black end plate
+    # closed it)
     if v1:                                              # the v1's tank isn't in the cover: no filler cap
         return
-    # rubber T-latches holding the cover down, on the humps (protector-v2-rear-left.jpg: one on the left;
-    # rear-cover-right.jpg: two on the right by the engine), each a base pad on the shell and a T-handle
+    # four rubber latches holding the cover down, two each side, mirrored (the studio rear 3/4 shot 514248494 and
+    # the close-ups 515768936, 514400663, 515631146): in the valley just outboard of the deck's ridge, one ahead of the
+    # other along it, the front one higher up the slope; the rear one shows on the top line in the rear shot
+    # (triangulated 0.38 out). Each a keyhole-shaped pad sunk in the shell, its length fore and aft, and a loop
+    # handle standing on it. They stand straight up, in the middle of the up-facing shelf between the ridge and the
+    # hump over the tyre (the user: they were square to the slopes, leaning). (There were three: one on the left,
+    # near the back.)
     latches = []
-    # down in the cover's depressions, the valleys between the deck's ridges and the humps over the tyres (the user;
-    # the studio rear and rear 3/4 shots, 515631146): the left one and the right's lower one mirror each other near the
-    # back, ~0.64 m behind the middle over the round stickers; the right's upper one further forward at the foot of the
-    # engine tower (triangulated 0.38 out, 0.49 back). (The left one stood forward on the ridge behind the seat.)
-    for x, y in ((-0.385, float(unwarp_y(-0.64))), (0.380, float(unwarp_y(-0.49))), (0.385, float(unwarp_y(-0.64)))):
-        # square to the shell where it sits (on the humps' slopes); 8 mm into the shell's cage, which the
-        # smoothing pulls in over the humps (on the cage they stood 2 cm proud)
-        q = _reach(sc, ("rear_cover",), (x, y, 0.60), 0.008)
-        qx = _reach(sc, ("rear_cover",), (x + 0.01, y, 0.60), 0.008)
-        qy = _reach(sc, ("rear_cover",), (x, y + 0.01, 0.60), 0.008)
-        up = np.cross(qx - q, qy - q)
-        up /= np.linalg.norm(up)
-        fwd = (qy - q) / np.linalg.norm(qy - q)
-        F = ml.frame(q, np.cross(fwd, up), fwd)
-        for c, size in (((0, 0, 0.004), (0.032, 0.05, 0.008)), ((0, 0, 0.016), (0.012, 0.016, 0.020)),
-                        ((0, 0, 0.028), (0.036, 0.016, 0.010))):
-            latches.append(ml.box(c, size).transformed(F))
+    for sx in (-1, 1):
+        for y in (float(unwarp_y(-0.49)), float(unwarp_y(-0.63))):
+            # at the depression's lowest point across, straight under (the user: in its middle; found as the shell's
+            # nearest point from 33 cm up they landed ~2 cm out on its outer slope), on the shell's cage, which the
+            # smoothing lifts a little in the valley (8 mm into it they sank), level, its length fore and aft
+            def deck_z(x):
+                pts = sorted((p[1], p[2]) for p in sec(sx * x)[2:7])
+                return float(np.interp(y, [p[0] for p in pts], [p[1] for p in pts]))
+            xs_ = np.linspace(0.32, 0.46, 57)
+            x = float(xs_[int(np.argmin([deck_z(v) for v in xs_]))])
+            q = np.array([sx * x, y, deck_z(x) + 0.003])
+            F = ml.frame(q, (1.0, 0.0, 0.0), (0.0, 1.0, 0.0))
+            # the keyhole: a round end behind, a narrower slot ahead, as one flat outline
+            key = [(0.016 * math.cos(a), -0.012 + 0.016 * math.sin(a)) for a in np.radians(np.linspace(60, -240, 13))]
+            key += [(-0.009, 0.026), (-0.006, 0.030), (0.006, 0.030), (0.009, 0.026)]
+            pad = ml.loft([[(px, py, 0.0) for px, py in key], [(px, py, 0.004) for px, py in key]], closed=True,
+                          cap_start=True, cap_end=True)
+            pad = ml.orient_outward(pad, np.array([0.0, 0.0, 0.002]))
+            # the handle: a loop standing on the pad, its length fore and aft, as the right pod's grab handle
+            # (pod_handle_R; the user: they were turned across the kart)
+            loop = [(0.0, -0.017, -0.002), (0.0, -0.013, 0.021), (0.0, 0.027, 0.021), (0.0, 0.031, -0.002)]
+            handle = ml.tube(loop, 0.006, 10, 0.012)
+            latches += [m.transformed(F) for m in (pad, handle)]
     sc.add("rear_cover_latches", "grip_black", ml.merge(latches))
 
 
@@ -2584,45 +3171,18 @@ def _protector(sc, chassis):
         bolts.append(ml.lathe([(0.0, 0.0), (0.0065, 0.0), (0.0065, 0.005), (0.0, 0.005)], 6, origin=tuple(o),
                               axis=tuple(-fn), closed_ends=True))
         bolts.append(ml.tube([o + fn * 0.002, o + fn * (2 * R + 0.02)], 0.003, 6))     # the bolt's shank through
-    for s_ in (1, -1):
-        plate(s_ * 0.45, REAR, 0.11, 2)
-        # (the studio side shot: beside the front wheel; there's none along the pod). On the side straight, ending ahead of
-        # the bend into the front's diagonal: at 0.677 it sat on the bend, a straight bar standing off the curving tube
-        plate(s_ * PROTECTOR_SIDE_F, float(unwarp_y(0.61)), 0.13, 2)
+    # (no plates beside the front wheels or short ones at the rear: the user)
     sc.add("protector_plates", "black_anodized", ml.merge(plates))
     sc.add("protector_bolts", "steel", ml.merge(bolts))
 
-    # the protector is held off the frame on big black rubber buffers (514248494, 515768936, 514252952, 515631146):
-    # steel arms out from the frame (the nerf bars at the sides, the frame's end at the back) to a fat rubber cylinder
-    # ~6.5 cm across, 7 cm long, bolted against the protector's lower tube. (They were thin steel tubes straight to the tube.)
-    mounts, rubbers = [], []
-
-    def buffer(frame_pt, x, y, path=None):
-        q = near(low_path if path is None else path, x, y)
-        d = np.array([q[0] - frame_pt[0], q[1] - frame_pt[1], 0.0])
-        d /= np.linalg.norm(d)
-        r_end = q - d * (R + 0.002)                    # the buffer's face against the tube
-        r_start = r_end - d * 0.070
-        mounts.append(ml.tube([frame_pt, (r_start[0], r_start[1], frame_pt[2]), r_start - d * 0.004], 0.011, 8, 0.02))
-        rubbers.append(ml.lathe([(0.0, 0.0), (0.028, 0.0), (0.033, 0.008), (0.033, 0.062), (0.028, 0.070), (0.0, 0.070)],
-                                18, origin=tuple(r_start), axis=tuple(d), closed_ends=True))
-
+    # from the front bumper's rounded corner (the corner point itself is 1 cm off the fillet) in to the backing plate
+    # at the front centre, ending on a welded tab flat against it
+    mounts = []
     for s_ in (1, -1):
-        # on each side one under the side hoop's front foot and one under its rear leg, below the engine's red shroud
-        # (the studio side shot: 0.24 m ahead of and 0.28 m behind the middle, real; the rear one sat ahead of the engine).
-        # The rear one's arm comes off the engine mount bar on the right, off the frame rail on the left
-        buffer((s_ * 0.58, 0.20, 0.10), s_ * PROTECTOR_SIDE_P, float(unwarp_y(0.237)))
-        yb_ = float(unwarp_y(-0.281))
-        buffer((0.57, GX_Y - 0.11, 0.05) if s_ > 0 else (-0.35, yb_, 0.055), s_ * SIDE, yb_)
-        # (at the back against the upper tube, showing between the tubes and the cover in the rear 3/4 shot)
-        buffer((s_ * 0.39, -0.60, 0.11), s_ * 0.45, REAR, high_path)
-        # from the front bumper's rounded corner (the corner point itself is 1 cm off the fillet) in to the backing plate
-        # at the front centre, ending on a welded tab flat against it
         tab = back + ft * (s_ * 0.062) - fn * 0.004
         mounts.append(ml.tube([_reach(sc, ("bumper_front_lo",), (s_ * 0.20, 0.93, 0.06)),
                                tab - fn * 0.03 + ft * (s_ * 0.03), tab], 0.011, 8, 0.02))
     sc.add("protector_mounts", "protector", ml.merge(mounts))
-    sc.add("protector_rubbers", "grip_black", ml.merge(rubbers))
     # rubber bush mounts from each side hoop's diagonal in to its pod's side (514252952: a short black cylinder on a
     # stub, on the pod's lower side)
     bushes = []
@@ -2638,6 +3198,44 @@ def _protector(sc, chassis):
                                     (0, ln * 0.65)], 16, origin=tuple(b_), axis=(s_, 0, 0), closed_ends=True))
             bushes.append(ml.tube([a_, b_ + (s_ * ln * 0.5, 0, 0)], 0.007, 8))
     sc.add("protector_bushes", "black_plastic", ml.merge(bushes))
+    # the protector's supports: a rubber block between the two tubes, its two bolt heads showing on the outside, on a
+    # steel strut from the frame (514364006, 514401612, 514277469: a black block ~13 cm long): at each of the front's
+    # diagonal bends, two along each side and two at the back (the user: the same as the front's everywhere; there were
+    # fat round rubber buffers on arms at the sides and back, and bolted plates beside the front wheels). The struts are
+    # part of the chassis, which takes the crash (the user), not a damper: frame_protector_strut stays on BODY.
+    blocks, bolts2, struts = [], [], []
+
+    def block(frame_pt, x, y):
+        q = near(low_path, x, y)
+        i = int(np.argmin(np.linalg.norm(low_path[:, :2] - q[:2], axis=1)))
+        t = low_path[(i + 3) % len(low_path)] - low_path[i - 3]
+        t[2] = 0.0
+        t /= np.linalg.norm(t)
+        n = np.cross(t, (0, 0, 1.0))
+        if n @ (q[0], q[1], 0.0) < 0:
+            n = -n                                    # out of the kart
+        c = np.array([q[0], q[1], (LOW + HIGH) / 2]) - n * 0.012
+        blocks.append(ml.box(tuple(c), (0.13, 0.034, HIGH - LOW + 0.012)).transformed(_plate_frame(c, t, n)))
+        for k in (-1, 1):
+            o = c + t * (k * 0.035) + n * 0.017
+            bolts2.append(ml.lathe([(0.0, 0.0), (0.008, 0.0), (0.007, 0.004), (0.0, 0.005)], 12, origin=tuple(o),
+                                   axis=tuple(n), closed_ends=True))
+        struts.append(ml.tube([np.asarray(frame_pt, float), c - n * 0.013], 0.011, 10))
+
+    for s_ in (1, -1):
+        xq = 0.445
+        block(_reach(sc, ("bumper_front_lo",), (s_ * 0.19, 0.90, 0.06), 0.004), s_ * xq, protector_front_y(xq))
+        # on each side one under the side hoop's front foot and one under its rear leg, below the engine's red shroud
+        # (the studio side shot: 0.24 m ahead of and 0.28 m behind the middle, real; the rear one sat ahead of the
+        # engine). The rear one's strut comes off the engine mount bar on the right, off the frame rail on the left
+        block((s_ * 0.58, 0.20, 0.10), s_ * PROTECTOR_SIDE_P, float(unwarp_y(0.237)))
+        yb_ = float(unwarp_y(-0.281))
+        block((0.57, GX_Y - 0.11, 0.05) if s_ > 0 else (-0.35, yb_, 0.055), s_ * SIDE, yb_)
+        # at the back, either side of the long splice plate, from the frame's end
+        block((s_ * 0.39, -0.60, 0.11), s_ * 0.45, REAR)
+    sc.add("protector_blocks", "grip_black", ml.merge(blocks))
+    sc.add("protector_block_bolts", "steel", ml.merge(bolts2))
+    sc.add("frame_protector_strut", chassis, ml.merge(struts))
 
 def _protector_band(sc, chassis):
     """Rental protector v1 (protector-v1-side-3q.jpg, -rear-3q.jpg, -rear-axle.jpg, -top.jpg): a flat black
@@ -2824,7 +3422,7 @@ def _engine_cover_rental(sc):
         skirt.faces = [tuple(reversed(f)) for f in skirt.faces]
         skirt.uvs = None if skirt.uvs is None else [tuple(reversed(u)) for u in skirt.uvs]
     skirt.modifiers = [("solidify", 0.004)]
-    sc.add("engine_cover_R", "black_plastic", skirt)
+    # (the skirt is the right pod's own inner wall now, _pod_right: one moulding)
     x_skirt = POD_R_ROOF_XI
     # the louvred wall: from the skirt out to just inboard of the carburettor, from 0.28 up to the roof
     # its top follows the roof's underside, which rises from the curl at the skirt to the flat top outboard
@@ -2979,15 +3577,8 @@ def _engine_gx(sc, chassis, sprocket_x):
     boot_end = plug - u_ax * 0.05 + cyl_axis * 0.04
     sc.add("engine_plug_boot", "black_plastic", ml.tube([plug, plug - u_ax * 0.03 + cyl_axis * 0.012, boot_end],
                                                         0.010, 10, 0.02))
-    # red fan housing, outlined from Honda's recoil-side drawing (honda-gx390-dimensions.png, scaled to the
-    # crank; a little inside it where the v2's right pod wraps it): ~14 cm ahead of the crank, ~17 cm over it
-    # with a flat top where the (here absent) tank sits,
-    # over the cylinder's outer side behind, and down round the flywheel to the base; edges rolled. (It was a
-    # 12.4 cm circle with a tail up to the head.)
-    rel = [(0.095, -0.104), (0.128, -0.080), (0.142, -0.025), (0.142, 0.050), (0.126, 0.114), (0.086, 0.157),
-           (0.020, 0.173), (-0.060, 0.172), (-0.118, 0.158), (-0.152, 0.115), (-0.162, 0.040), (-0.152, -0.040),
-           (-0.118, -0.088), (-0.060, -0.106), (0.020, -0.110)]
-    loop = ml.catmull(np.array([(0.0, y_, z_) for y_, z_ in rel]), 4, closed=True)
+    # red fan housing on GX_SHROUD's outline, its edges rolled. (It was a 12.4 cm circle with a tail up to the head.)
+    loop = ml.catmull(np.array([(0.0, y_, z_) for y_, z_ in GX_SHROUD]), 4, closed=True)
     shroud_outline = np.c_[crank[0] + loop[:, 1], crank[1] + loop[:, 2]]
     shroud = prism_x(shroud_outline, [ex + 0.060, ex + 0.068, ex + 0.112, ex + 0.127, xo],
                      [0.95, 1.0, 1.0, 0.95, 0.82], crank)              # a broad roll round the outer face
@@ -3007,26 +3598,43 @@ def _engine_gx(sc, chassis, sprocket_x):
     grille = ml.lathe([(0, 0), (0.028, 0), (0.028, 0.004), (0, 0.004)], 24,
                       origin=(rc[0] + 0.033, rc[1], rc[2]), axis=(1, 0, 0), closed_ends=True)
     sc.add("engine_recoil_grille", "engine_black", grille)
-    # recoil starter T-grip on the housing's top front (honda-gx390-recoil-side.jpg, -three-quarter.png): a 10 cm oval
-    # grip, fuller in the middle and rounded at the ends, on a tapered neck where the rope comes out of the
-    # housing's guide. (It was two thin 8-sided tubes.)
-    # on the housing's top behind the crank: over its front the v2's right pod roof comes down to ~1 cm off it
-    hz = RECOIL_Z + 0.172
-    g_c = np.array([xo - 0.040, ey - 0.075, hz + 0.013])          # grip centre; the grip runs fore and aft
+    # recoil starter T-grip (the studio side shot, 514414380, zoomed): a ~9 cm bar lying fore and aft along the housing's
+    # top outer edge, 4 cm behind the crank, its top flat and its ends rounded, a little nose down; under its middle a
+    # 4 cm stem straight down the housing's outer face to the rope guide just over the recoil cover's rim. (It was a
+    # fat 3 cm oval on a 2 cm neck, which read as a knob.)
+    gy, gx_ = ey - 0.041, xo + 0.009                              # the bar's middle (y) and the stem's line (x)
+    g_top = RECOIL_Z + 0.146                                      # the bar's top over its middle
+    tilt = math.radians(6)                                        # front end down
+    foot_z = RECOIL_Z + 0.094                                     # the rope guide, just over the cover's rim
+    L = 0.046
     secs = []
-    for t in np.linspace(-0.050, 0.050, 11):
-        f = abs(t) / 0.050
-        k = (1.0 - 0.18 * f * f) * (math.sqrt(max(0.0, 1 - f ** 8)) if f > 0.9 else 1.0)
-        k = max(k, 0.25)
-        secs.append([(g_c[0] + 0.0115 * k * math.cos(a), g_c[1] + t, g_c[2] + 0.0155 * k * math.sin(a))
-                     for a in np.linspace(0, 2 * math.pi, 16, endpoint=False)])
-    grip = ml.loft(secs, closed=True, cap_start=True, cap_end=True)
-    grip.modifiers = [("subsurf", 1)]
-    neck = ml.lathe([(0.0, 0.0), (0.011, 0.0), (0.0085, 0.012), (0.007, 0.020), (0.0, 0.020)], 14,
-                    origin=(g_c[0], g_c[1] - 0.004, hz - 0.012), axis=(0, 0, 1), closed_ends=True)
-    guide = ml.lathe([(0.0, 0.0), (0.016, 0.0), (0.016, 0.008), (0.0, 0.008)], 16,
-                     origin=(g_c[0], g_c[1] - 0.004, hz - 0.016), axis=(0, 0, 1), closed_ends=True)
-    sc.add("engine_recoil_handle", "black_plastic", ml.merge([grip, neck, guide]))
+    for t in np.r_[-1.0, -0.985, -0.95, -0.88, -0.75, np.linspace(-0.55, 0.55, 7), 0.75, 0.88, 0.95, 0.985, 1.0]:
+        e = max(0.0, (abs(t) - 0.72) / 0.28)
+        r = math.sqrt(max(0.0, 1 - e * e)) if e > 0 else 1.0     # rounded ends
+        r = max(r, 0.12)
+        hh = 0.0090 + 0.0025 * (1 - t * t)                        # half height: fuller over the stem
+        hw = 0.0100 + 0.0012 * (1 - t * t)                        # half width (across, x)
+        yc = gy + t * L * math.cos(tilt)
+        zt = g_top - t * L * math.sin(tilt) + 0.0015 * (1 - t * t)   # a slightly crowned top
+        zc = zt - hh * (0.35 + 0.65 * r)                          # flat top: the section hangs from it
+        sec = []
+        for a_ in np.linspace(0, 2 * math.pi, 20, endpoint=False):
+            c, s_ = math.cos(a_), math.sin(a_)
+            k = 2.0 / 2.6                                          # a squarer section (superellipse)
+            cx = math.copysign(abs(c) ** k, c)
+            sz = math.copysign(abs(s_) ** k, s_)
+            sec.append((gx_ + hw * r * cx, yc, zc + hh * r * sz))
+        secs.append(sec)
+    bar = ml.loft(secs, closed=True, cap_start=True, cap_end=True)
+    bar.modifiers = [("subsurf", 1)]
+    bar_bot = g_top - 2 * 0.0115 + 0.002
+    stem = ml.lathe([(0.0, 0.0), (0.0095, 0.0), (0.0095, 0.004), (0.0080, 0.008), (0.0070, 0.020),
+                     (0.0074, bar_bot - foot_z - 0.008), (0.0100, bar_bot - foot_z + 0.002),
+                     (0.0, bar_bot - foot_z + 0.004)], 14,
+                    origin=(gx_, gy, foot_z), axis=(0, 0, 1), closed_ends=True)
+    guide = ml.lathe([(0.0, 0.0), (0.012, 0.0), (0.011, 0.006), (0.0, 0.006)], 16,
+                     origin=(xo - 0.002, gy, foot_z - 0.002), axis=(1, 0, 0), closed_ends=True)
+    sc.add("engine_recoil_handle", "black_plastic", ml.merge([bar, stem, guide]))
     # carburettor behind the head, its float bowl underneath
     carb_c = np.array([ex - 0.012, ey - 0.195, base_z + 0.195])
     carb = ml.box(tuple(carb_c), (0.052, 0.045, 0.046))

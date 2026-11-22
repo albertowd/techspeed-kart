@@ -18,7 +18,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import blender_bridge as bb  # noqa: E402
 import collada  # noqa: E402
-from cars import ACTIVE_CARS, BUILD_VARIANTS, CARS, built_skins  # noqa: E402
+from cars import ACTIVE_CARS, BUILD_VARIANTS, CARS, built_skins, governed_torque  # noqa: E402
 from export_ac import CLUTCH_THERMALS, hardpoints  # noqa: E402
 from kart_model import DRIVER_EYE_BACK, DRIVER_EYE_X, DRIVER_EYE_Z, COL_BASE, COL_PLATE_Z, FLOOR_Z, PEDAL_TRAVEL, SEAT_OFFSET_X, STEER_ARM_END, TIE_ROD_IN_BACK, TIE_ROD_IN_X, Y_F, Y_R, warp_y  # noqa: E402
 from kart_model import PROTECTOR_Z, BAND_SIDE_P, family, VARIANTS, protector_front_y, PROTECTOR_FRONT, PROTECTOR_REAR, PROTECTOR_SIDE, PROTECTOR_SIDE_F, PROTECTOR_SIDE_P  # noqa: E402
@@ -63,11 +63,13 @@ BUMPER_DEFORM = 6000         # perimeter protector and bumpers: the first thing 
 # nothing to full in a blink, so the solid rear axle locked under a second into every stop. Two thirds of it
 # stops at ~0.4 g with the rear tyres a third short of locking; a slide still needs a hard stab on low grip.
 BRAKE_SCALE = 0.67
-# air drag, as AC's aero.ini has it (Cd 0.85 on 0.55 m2: kart and driver). The kart had no drag surfaces at
-# all, only the tyres' own: at the governor the rev limiter cuts in and nothing held the speed, so the 9hp
-# ran on to ~90 km/h wherever the track fell away. One plate across the driver's chest and the frame rails
-# under the seat carries it (no collision, no lift), its coefficient set from its frontal area.
-DRAG_AREA = 0.85 * 0.55      # m2, Cd x frontal area
+# air drag: cars.py's drag_area (Cd x frontal area, kart and driver), as AC's aero.ini has it. The kart had no
+# drag surfaces at all, only the tyres' own: at the governor the rev limiter cuts in and nothing held the speed,
+# so the 9hp ran on to ~90 km/h wherever the track fell away. One plate across the driver's chest and the frame
+# rails under the seat carries it (no collision, no lift), its coefficient set from its frontal area.
+# The chain's losses (cars.py chain_eff) sit on the differential as torqueLossCoef, less what its friction and
+# the axle shafts' already take (~4% of the rental's torque at the governor).
+DRIVELINE_FRICTION_SHARE = 0.04
 STEER_STOP = 8.0     # degrees past full lock where the knuckle steering stops engage
 STEER_DAMP = 850     # Ns/m, steering damper per front wheel (see chassis_part)
 CAM_PITCH = 6        # degrees the driver camera looks down by default: the road ahead with the wheel's top in view
@@ -105,6 +107,9 @@ PEDAL_NODES = {"PEDAL_GAS": "pedal_gas", "PEDAL_BRAKE": "pedal_brake"}    # prop
 PLASTIC_PARTS = {"nose", "front_panel", "sidepod_L", "sidepod_R", "rear_bumper", "rear_cover",
                  "pod_top_L", "pod_top_R", "pod_inner_L", "pod_inner_R",
                  "pod_louvres_L", "pod_louvres_R", "engine_cover_R", "engine_cover_louvres"}
+# the damage groups (kart_model.DAMAGE_GROUPS) are meshes of their own, each a flexbody on the plastic bodywork's nodes
+# or the frame's; a damage model can later give each its own nodes and break groups
+PLASTIC_GROUPS = {"PART_NOSE", "PART_FRONT_PANEL", "PART_POD_L", "PART_POD_R", "PART_REAR_COVER"}
 
 
 def bng(p):
@@ -138,6 +143,8 @@ def mesh_sets(variant, nodes, baked):
             key = pre + "tierod_" + node[7:9]
         elif node == "STEER_PLATE":
             key = pre + "steerplate"
+        elif node.startswith("PART_"):              # a damage group
+            key = pre + node[5:].lower()
         else:
             key = pre + "body"
         groups.setdefault(key, []).append(b)
@@ -190,7 +197,13 @@ def materials_json(variants):
         if tex:
             st["baseColorMap"] = VDIR + tex
         else:
-            st["baseColorFactor"] = [*spec["color"], 1]
+            st["baseColorFactor"] = [*spec["color"], spec.get("alpha", 1.0)]
+        if spec.get("alpha", 1.0) < 1.0:
+            st["opacityFactor"] = spec["alpha"]
+        if spec.get("rough_map"):                       # surface maps (textures._surface_maps)
+            st["roughnessMap"] = VDIR + spec["rough_map"]
+        if spec.get("normal_map"):
+            st["normalMap"] = VDIR + spec["normal_map"]
         return st
 
     for name, spec in MATERIALS.items():
@@ -199,6 +212,8 @@ def materials_json(variants):
         mats["tskart_" + name] = dict(name="tskart_" + name, mapTo="tskart_" + name, **{"class": "Material"},
                                       Stages=[stage(spec, spec.get("texture")), {}, {}, {}],
                                       dynamicCubemap=True, version=1.5)
+        if spec.get("alpha", 1.0) < 1.0:               # see-through (clear plastic)
+            mats["tskart_" + name].update(translucent=True, translucentZWrite=False, castShadows=False)
     spec = MATERIALS["body_livery"]
     for v in variants:
         base = "tskart_%s_livery" % v
@@ -223,7 +238,7 @@ def materials_json(variants):
 
 
 # ----------------------------------------------------------------- jbeam
-def chassis_part(variant, car, hp, nodes):
+def chassis_part(variant, car, hp, nodes, mesh_keys):
     W = hp["wheels"]
     fx, rx = W["RF"]["center"][0], W["RR"]["center"][0]
     yF, yR = Y_F, Y_R       # layout coordinates: add() stretches them to the real wheelbase (kart_model.warp_y)
@@ -678,8 +693,10 @@ def chassis_part(variant, car, hp, nodes):
     pw.append(["RL", "wheelhub_RL", "tire_RL", hub_nodes["RL"][0], hub_nodes["RL"][1], 9999, "c5l", -1, {}])
 
     flex = [["mesh", "[group]:", "nonFlexMaterials"],
-            [pre + "body", ["kart_chassis"]],
-            [pre + "plastic", ["kart_plastic"]],
+            *[[k, ["kart_chassis"]] for k in (pre + "body",) if k in mesh_keys],
+            *[[k, ["kart_plastic"]] for k in (pre + "plastic",) if k in mesh_keys],
+            *[[pre + n[5:].lower(), ["kart_plastic" if n in PLASTIC_GROUPS else "kart_chassis"]]
+              for n in sorted(nodes) if n.startswith("PART_") and pre + n[5:].lower() in mesh_keys],
             # the column plate slides with the rack ends; the rack links' upper ends give its frame depth
             [pre + "steerplate", ["steeringrack"]]]
     for key in ("FR", "FL"):
@@ -695,8 +712,8 @@ def chassis_part(variant, car, hp, nodes):
     def drag_plate():
         tris = [("drvl", "drvr", "c4r"), ("drvl", "c4r", "c4l")]
         frontal = sum(abs(np.cross(pos[b] - pos[a], pos[c] - pos[a])[1]) / 2 for a, b, c in tris)
-        coef = round(100 * DRAG_AREA / frontal, 1)
-        print("  %s drag plate: %.2f m2 frontal, dragCoef %.0f%% (Cd x A %.2f m2)" % (variant, frontal, coef, DRAG_AREA))
+        coef = round(100 * car["drag_area"] / frontal, 1)
+        print("  %s drag plate: %.2f m2 frontal, dragCoef %.0f%% (Cd x A %.2f m2)" % (variant, frontal, coef, car["drag_area"]))
         return [["id1:", "id2:", "id3:"], {"triangleType": "NONCOLLIDABLE", "dragCoef": coef, "liftCoef": 0},
                 *[list(t) for t in tris], {"dragCoef": 100, "liftCoef": 100, "triangleType": "NORMAL"}]
 
@@ -754,9 +771,15 @@ def chassis_part(variant, car, hp, nodes):
 
 
 def engine_part(car_id, car, variant):
-    tq = [["rpm", "torque"]] + [[r, t] for r, t in car["torque"]]
     ratio = car["chain"][1] / car["chain"][0]
     two_stroke = variant == "racing"
+    friction, dyn_friction = (1.2, 0.0004) if not two_stroke else (0.8, 0.00012)
+    # BeamNG takes its torque table as gross and subtracts the engine's friction from it (combustionEngine.lua),
+    # while cars.py has Honda's net figures, so the friction goes back on: what comes out is Honda's torque. The
+    # governor closes the throttle as in the AC build (cars.governed_torque); maxRPM only backs it up.
+    tq = [["rpm", "torque"]] + [[int(r), round(t + friction + dyn_friction * r * math.pi / 30, 2) if t > 0 else 0]
+                                for r, t in governed_torque(car)]
+    chain_loss = round(max(0.0, 1 - car["chain_eff"] - DRIVELINE_FRICTION_SHARE), 3)
     sample = "I3_2" if not two_stroke else "I3_3"
     clutch = {"engageRPMStart": car["clutch_engage"][0], "engageRPMEnd": car["clutch_engage"][1],
               "additionalEngineInertia": 0.005}
@@ -782,13 +805,13 @@ def engine_part(car_id, car, variant):
                        ["centrifugalClutch", "clutch", "mainEngine", 1, {"uiName": "Centrifugal Clutch"}],
                        ["differential", "rearAxle", "clutch", 1,
                         {"diffType": "locked", "lockTorque": 50000, "gearRatio": round(ratio, 4), "uiName": "Chain + solid axle",
-                         "defaultVirtualInertia": 0.05, "friction": 0.4, "dynamicFriction": 0.0003}],
+                         "defaultVirtualInertia": 0.05, "friction": 0.4, "dynamicFriction": 0.0003,
+                         "torqueLossCoef": chain_loss}],
                        ["shaft", "wheelaxleRR", "rearAxle", 1, {"connectedWheel": "RR", "friction": 0.2}],
                        ["shaft", "wheelaxleRL", "rearAxle", 2, {"connectedWheel": "RL", "friction": 0.2}]],
         "mainEngine": {
             "torque": tq, "idleRPM": car["idle"], "maxRPM": car["limiter"], "revLimiterRPMDrop": 200,
-            "inertia": car["engine_inertia"], "friction": 1.2 if not two_stroke else 0.8,
-            "dynamicFriction": 0.0004 if not two_stroke else 0.00012,
+            "inertia": car["engine_inertia"], "friction": friction, "dynamicFriction": dyn_friction,
             "engineBrakeTorque": 2.5 if not two_stroke else 3.0,
             "burnEfficiency": [[0, 0.12], [0.05, 0.2], [0.4, 0.28], [0.7, 0.3], [1, 0.27]],
             "energyStorage": "mainTank", "requiredEnergyType": "gasoline",
@@ -814,7 +837,52 @@ def engine_part(car_id, car, variant):
         # with no "gearbox" device the vehicle controller runs its pass-through "dummy" shift logic: throttle and
         # brake straight through, no gear to select (game lua: vehicleController.lua, shiftLogic/dummy.lua)
         "vehicleController": {"shiftLogicName": "dummy"},
+        # the rental's brake pedal frees the clutch (lua/controller/techspeed_brakeclutch.lua, BRAKE_CLUTCH_LUA)
+        **({"controller": [["fileName"], ["techspeed_brakeclutch", {"brakeFrom": car["brake_clutch"][0],
+                                                                    "brakeTo": car["brake_clutch"][1]}]]}
+           if car.get("brake_clutch") else {}),
     }
+
+
+# the rental's brake-clutch interlock: BeamNG's centrifugalClutch has no brake input, but it reads its lockTorque
+# every step, so this vehicle controller (loaded from the vehicle's own lua/controller folder) scales it down to
+# nothing as the brake pedal goes on. The AC build's clutch script does the same (export_ac.CLUTCH_SCRIPT).
+BRAKE_CLUTCH_LUA = """\
+-- Techspeed rental kart: the brake pedal frees the centrifugal clutch; it only couples with the brake off.
+local M = {}
+M.type = "auxiliary"
+M.relevantDevice = nil
+
+local clutch, baseLock
+local brakeFrom, brakeTo = 0.05, 0.2
+
+local function init(jbeamData)
+  brakeFrom = jbeamData.brakeFrom or brakeFrom
+  brakeTo = jbeamData.brakeTo or brakeTo
+  clutch = powertrain.getDevice("clutch")
+  baseLock = clutch and clutch.lockTorque
+end
+
+local function updateGFX(dt)
+  if not clutch or not baseLock then return end
+  -- only for a human driver: an AI riding brake and throttle together would lose its drive (as AC's AI did)
+  if ai and ai.mode and ai.mode ~= "disabled" then
+    clutch.lockTorque = baseLock
+    return
+  end
+  local x = clamp(((electrics.values.brake or 0) - brakeFrom) / (brakeTo - brakeFrom), 0, 1)
+  clutch.lockTorque = baseLock * (1 - x * x * (3 - 2 * x))
+end
+
+local function reset()
+  if clutch and baseLock then clutch.lockTorque = baseLock end
+end
+
+M.init = init
+M.updateGFX = updateGFX
+M.reset = reset
+return M
+"""
 
 
 # ----------------------------------------------------------------- export
@@ -858,7 +926,7 @@ def export(out_root):
                     place[k] = m4
         collada.write(os.path.join(vdir, "tskart_%s.dae" % variant), [(k, v, place.get(k)) for k, v in meshes.items()],
                       mats)
-        jb["techspeed_chassis_" + variant] = chassis_part(variant, car0, hp, nodes)
+        jb["techspeed_chassis_" + variant] = chassis_part(variant, car0, hp, nodes, set(meshes))
         for cid in car_ids:
             eng_key = cid.split("_")[-1]
             ename = {"9hp": "gx270", "11hp": "gx340", "13hp": "gx390", "125": "125"}[eng_key]
@@ -879,6 +947,10 @@ def export(out_root):
                                                "slotType": "paint_design", "skinName": "s%d" % (i + 1)}
     json.dump(jb, open(os.path.join(vdir, MODEL + ".jbeam"), "w"), indent=1)
     json.dump(materials_json(variants), open(os.path.join(vdir, "main.materials.json"), "w"), indent=1)
+    if any(c.get("brake_clutch") for c in ACTIVE_CARS.values()):
+        os.makedirs(os.path.join(vdir, "lua", "controller"))
+        with open(os.path.join(vdir, "lua", "controller", "techspeed_brakeclutch.lua"), "w", newline="\n") as f:
+            f.write(BRAKE_CLUTCH_LUA)
 
     for cid in ACTIVE_CARS:
         pc = cid.replace("techspeed_", "")                   # rental_9hp, rental_v1_9hp, ...

@@ -14,12 +14,12 @@ centrifugal clutch, a governed engine and a solid rear axle.
 
 | Kart | Engine | Top speed | Weight with driver | Brakes |
 |---|---|---|---|---|
-| Techspeed Rental v2 9hp | Honda GX270 | ~78 km/h | 190 kg | rear |
-| Techspeed Rental v2 11hp | Honda GX340 | ~80 km/h | 195 kg | rear |
-| Techspeed Rental v2 13hp | Honda GX390 | ~82 km/h | 196 kg | rear |
-| Techspeed Rental v1 9hp | Honda GX270 | ~78 km/h | 182 kg | rear |
-| Techspeed Rental v1 11hp | Honda GX340 | ~80 km/h | 187 kg | rear |
-| Techspeed Rental v1 13hp | Honda GX390 | ~82 km/h | 188 kg | rear |
+| Techspeed Rental v2 9hp | Honda GX270 | ~72 km/h | 190 kg | rear |
+| Techspeed Rental v2 11hp | Honda GX340 | ~78 km/h | 195 kg | rear |
+| Techspeed Rental v2 13hp | Honda GX390 | ~81 km/h | 196 kg | rear |
+| Techspeed Rental v1 9hp | Honda GX270 | ~72 km/h | 182 kg | rear |
+| Techspeed Rental v1 11hp | Honda GX340 | ~78 km/h | 187 kg | rear |
+| Techspeed Rental v1 13hp | Honda GX390 | ~81 km/h | 188 kg | rear |
 
 - **Rental v2:** the steel tube protector all round, side pods, an engine cover, the fuel filler in the left pod and
   a ballast box beside it.
@@ -59,12 +59,16 @@ The karts run in plain Assetto Corsa, but with [Custom Shaders Patch](https://ac
 ## Driving them
 
 - **One gear and a centrifugal clutch.** Open the throttle and the clutch starts to bite at 2200 rpm and locks at
-  2800 rpm (~53 km/h). Lift off and it lets go. There is no clutch pedal and nothing to shift.
+  2800 rpm (~53 km/h). Lift off and it lets go. There is no clutch pedal and nothing to shift. As on the real
+  rentals, the brake pedal frees the clutch: it only couples with the brake off.
 - **The clutch heats up while it slips.** Standing starts, and corners taken so slowly that the clutch has to slip
   on the way out, warm it up; it cools in the air. From 200 °C it loses grip, and at 320 °C it's ruined. Take the
   slow corners with some speed and it stays well below that. BeamNG.drive shows a warning at 150 °C; in Assetto
   Corsa the temperature shows in CSP's Lua debug app.
-- **The engine has a speed governor**, so each kart has a fixed top speed (see the table above).
+- **Top speed:** the Hondas keep their stock speed governor, which starts closing the throttle at 3750 rpm. On its
+  own a 9hp runs out of breath at about 72 km/h; behind another kart, or pushed in a bump draft, it gains up to
+  ~3 km/h before the governor stops it. The 11hp and 13hp have taller sprockets (26/65 and 27/65 against the 9hp's
+  24/65), so they reach about 78 and 81 km/h. The sprocket can be changed in the setup.
 - **Fuel:** as at the track, a rental runs two 25-minute heats on one tank. A full 6 l tank lasts ~55 min on the 9hp
   and ~45 min on the 13hp, and the 4 l the karts start with lasts a heat. The AI in Assetto Corsa plans its fuel
   from the same figures.

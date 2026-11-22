@@ -62,12 +62,32 @@ def _material(name, tex_dir):
     bsdf.inputs["Base Color"].default_value = (*spec["color"], 1)
     bsdf.inputs["Metallic"].default_value = spec["metal"]
     bsdf.inputs["Roughness"].default_value = spec["rough"]
+    if spec.get("alpha", 1.0) < 1.0:                      # see-through (clear plastic)
+        bsdf.inputs["Alpha"].default_value = spec["alpha"]
+        if hasattr(mat, "surface_render_method"):
+            mat.surface_render_method = "BLENDED"
+        else:
+            mat.blend_method = "BLEND"
     tex = spec.get("texture")
     if tex and tex_dir and os.path.exists(os.path.join(tex_dir, tex)):
         img = bpy.data.images.load(os.path.abspath(os.path.join(tex_dir, tex)))
         tn = nt.nodes.new("ShaderNodeTexImage")
         tn.image = img
         nt.links.new(tn.outputs["Color"], bsdf.inputs["Base Color"])
+    # surface maps (textures._surface_maps): roughness and tangent-space normals
+    for key in ("rough_map", "normal_map"):
+        fn = spec.get(key)
+        if not (fn and tex_dir and os.path.exists(os.path.join(tex_dir, fn))):
+            continue
+        tn = nt.nodes.new("ShaderNodeTexImage")
+        tn.image = bpy.data.images.load(os.path.abspath(os.path.join(tex_dir, fn)))
+        tn.image.colorspace_settings.name = "Non-Color"
+        if key == "rough_map":
+            nt.links.new(tn.outputs["Color"], bsdf.inputs["Roughness"])
+        else:
+            nm = nt.nodes.new("ShaderNodeNormalMap")
+            nt.links.new(tn.outputs["Color"], nm.inputs["Color"])
+            nt.links.new(nm.outputs["Normal"], bsdf.inputs["Normal"])
     return mat
 
 
@@ -103,6 +123,13 @@ def create_source(sc, tex_dir):
         if m.smooth:
             me.shade_smooth()
             me.set_sharp_from_angle(angle=math.radians(m.sharp_angle))
+            if m.sharp_edges:
+                keep = {(min(a, b), max(a, b)) for a, b in m.sharp_edges}
+                sharp = [(min(e.vertices), max(e.vertices)) in keep for e in me.edges]
+                att = me.attributes.get("sharp_edge") or me.attributes.new("sharp_edge", "BOOLEAN", "EDGE")
+                cur = [False] * len(me.edges)
+                att.data.foreach_get("value", cur)
+                att.data.foreach_set("value", [c or s for c, s in zip(cur, sharp)])
         else:
             me.shade_flat()
         me.materials.append(_material(part.material, tex_dir))

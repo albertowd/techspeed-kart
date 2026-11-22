@@ -17,11 +17,12 @@ class Mesh:
     smooth: bool = True
     sharp_angle: float = 40.0              # degrees, for split normals
     modifiers: list = field(default_factory=list)  # e.g. [("subsurf", 2), ("bevel", 0.004, 2)]
+    sharp_edges: list = field(default_factory=list)  # (i, j) vertex pairs always shaded sharp (cut open edges)
 
     def copy(self):
         return Mesh(self.verts.copy(), list(self.faces),
                     None if self.uvs is None else list(self.uvs),
-                    self.smooth, self.sharp_angle, list(self.modifiers))
+                    self.smooth, self.sharp_angle, list(self.modifiers), list(self.sharp_edges))
 
     def transformed(self, m):
         """Apply a 4x4 (column-vector) matrix."""
@@ -39,17 +40,81 @@ class Mesh:
 
 
 def merge(meshes):
-    vs, fs, uvs, off = [], [], [], 0
+    vs, fs, uvs, sharp, off = [], [], [], [], 0
     has_uv = any(m.uvs is not None for m in meshes)
     for m in meshes:
         vs.append(m.verts)
         fs += [tuple(i + off for i in f) for f in m.faces]
+        sharp += [(i + off, j + off) for i, j in m.sharp_edges]
         if has_uv:
             uvs += m.uvs if m.uvs is not None else [tuple((0.0, 0.0) for _ in f) for f in m.faces]
         off += len(m.verts)
     first = meshes[0]
     return Mesh(np.vstack(vs), fs, uvs if has_uv else None, first.smooth, first.sharp_angle,
-                list(first.modifiers))
+                list(first.modifiers), sharp)
+
+
+def clip_plane(mesh, point, normal, snap=0.0):
+    """Cut a mesh with a plane, keeping the side the normal points away from. Faces crossing the plane are cut along
+    it (their UVs interpolated, the cut faces fanned into triangles); the new points on a shared edge are shared, so
+    the cut edge stays closed. Points within snap of the plane are moved onto it first."""
+    n = np.asarray(normal, float) / np.linalg.norm(normal)
+    v = np.array(mesh.verts, float)
+    d = (v - np.asarray(point, float)) @ n
+    near = np.abs(d) < snap                       # points just off the plane moved onto it: no thin slivers
+    v[near] -= np.outer(d[near], n)
+    d[near] = 0.0
+    verts, new = list(v), {}
+    faces, uvs = [], [] if mesh.uvs is not None else None
+
+    def on_edge(a, b):
+        key = (min(a, b), max(a, b))
+        if key not in new:
+            t = d[key[0]] / (d[key[0]] - d[key[1]])
+            new[key] = (len(verts), t)
+            verts.append(v[key[0]] + (v[key[1]] - v[key[0]]) * t)
+        i, t = new[key]
+        return i, (t if key[0] == a else 1.0 - t)
+
+    for k, f in enumerate(mesh.faces):
+        uv = mesh.uvs[k] if mesh.uvs is not None else [(0.0, 0.0)] * len(f)
+        if all(d[i] <= 0 for i in f):
+            faces.append(tuple(f))
+            if uvs is not None:
+                uvs.append(tuple(uv))
+            continue
+        out, out_uv = [], []
+        for c in range(len(f)):
+            a, b = f[c], f[(c + 1) % len(f)]
+            ua, ub = np.asarray(uv[c]), np.asarray(uv[(c + 1) % len(f)])
+            if d[a] <= 0:
+                out.append(a)
+                out_uv.append(tuple(ua))
+            if (d[a] <= 0) != (d[b] <= 0) and d[a] != 0 and d[b] != 0:
+                i, t = on_edge(a, b)
+                out.append(i)
+                out_uv.append(tuple(ua + (ub - ua) * t))
+        for j in range(1, len(out) - 1):
+            faces.append((out[0], out[j], out[j + 1]))
+            if uvs is not None:
+                uvs.append((out_uv[0], out_uv[j], out_uv[j + 1]))
+    used = sorted({i for f in faces for i in f})
+    remap = {o: n for n, o in enumerate(used)}
+    out_mesh = mesh.copy()
+    out_mesh.verts = np.array([verts[i] for i in used])
+    out_mesh.faces = [tuple(remap[i] for i in f) for f in faces]
+    out_mesh.uvs = uvs
+    # the cut's open edge shaded sharp: smoothed into a Solidify's rim, the faces along it caught light in a sawtooth
+    on = set(np.flatnonzero(d == 0)) | {i for i, _ in new.values()}
+    count = {}
+    for f in faces:
+        for c in range(len(f)):
+            e = (min(f[c], f[(c + 1) % len(f)]), max(f[c], f[(c + 1) % len(f)]))
+            count[e] = count.get(e, 0) + 1
+    out_mesh.sharp_edges = [s for s in out_mesh.sharp_edges if s[0] in remap and s[1] in remap]
+    out_mesh.sharp_edges = [(remap[s[0]], remap[s[1]]) for s in out_mesh.sharp_edges]
+    out_mesh.sharp_edges += [(remap[a], remap[b]) for (a, b), k in count.items() if k == 1 and a in on and b in on]
+    return out_mesh
 
 
 # --------------------------------------------------------------------- matrices

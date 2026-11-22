@@ -83,6 +83,8 @@ for part in sc.parts:
             continue
         seen.add(key)
         s = shift.get(id(part))
+        if s is None and km.on_body(part.node) and part.name.startswith(km._STRETCH_PARTS):
+            s = "warp"                          # a damage group's piece cut from a stretched part (kart_model._split_protector)
         ends = []
         for e in (a, b):
             e = np.array(e, float)
@@ -92,13 +94,13 @@ for part in sc.parts:
                 e[1] += s
             ends.append(e)
         M = sc.world(part.node)
-        ends = [(M @ np.r_[e, 1])[:3] if part.node != "BODY" else e for e in ends]
+        ends = [(M @ np.r_[e, 1])[:3] if not km.on_body(part.node) else e for e in ends]
         recs.append(dict(part=part.name, ends=ends, r=r, pid=id(part)))
 
 
 def world_verts(part):
     v = np.asarray(part.mesh.verts, float)[:, :3]
-    if part.node == "BODY":
+    if km.on_body(part.node):
         return v
     M = sc.world(part.node)
     return (np.c_[v, np.ones(len(v))] @ M.T)[:, :3]
