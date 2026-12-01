@@ -95,8 +95,8 @@ CARS = {
         bhp="~29hp", top_kmh="~110"),
 }
 
-# Rental v1 (kart_model.VARIANTS["rental_v1"]): the first protector, a band instead of the steel tubes, with no
-# side pods or engine cover; the same engines. ~8 kg lighter: the two steel tube rings and their hoops weigh
+# Rental v1 (kart_model.VARIANTS["rental_v1"]): the first protector, a band instead of the steel tubes, with two
+# small side pods and no engine cover; the same engines. ~8 kg lighter: the two steel tube rings and their hoops weigh
 # more than the band, pods and cover together.
 V1_MASS_DELTA = -8
 for _hp in ("9hp", "11hp", "13hp"):

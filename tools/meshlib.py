@@ -64,6 +64,21 @@ def clip_plane(mesh, point, normal, snap=0.0):
     near = np.abs(d) < snap                       # points just off the plane moved onto it: no thin slivers
     v[near] -= np.outer(d[near], n)
     d[near] = 0.0
+    return _clip_by(mesh, v, d)
+
+
+def clip_field(mesh, field, snap=0.0):
+    """Cut a mesh where a scalar field over its points crosses 0, keeping where it is <= 0 (field(verts) -> values,
+    about metres near 0). Faces crossing it are cut where the field, taken as linear along each edge, is 0: on a
+    dense mesh a curved cut (a round hole, a rounded corner) as clean as clip_plane's. Points whose value is within
+    snap of 0 are taken as on the cut (not moved)."""
+    v = np.array(mesh.verts, float)
+    d = np.asarray(field(v[:, :3]), float)
+    d = np.where(np.abs(d) < snap, 0.0, d)
+    return _clip_by(mesh, v, d)
+
+
+def _clip_by(mesh, v, d):
     verts, new = list(v), {}
     faces, uvs = [], [] if mesh.uvs is not None else None
 

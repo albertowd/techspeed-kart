@@ -10,7 +10,7 @@ import os
 import numpy as np
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
-from kart_model import ATLAS
+from kart_model import ATLAS, TYRE_V_RIM, TYRE_V_SHOULDER, TYRE_V_SIDEWALL, TYRE_V_TREAD
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 FONT_DIR = os.path.join(os.environ.get("WINDIR", "C:/Windows"), "Fonts")
@@ -112,6 +112,7 @@ def livery(sc, skin, out_path):
             _pods_fleet(img, sc, skin)
             _rear_fleet_v2(img, sc, skin)
         else:
+            _pods_fleet_v1(img, sc)
             _rear(img, sc, skin)                  # the v1's own cover (onboard frames)
         img = img.filter(ImageFilter.GaussianBlur(0.6))
         img.convert("RGB").save(out_path)
@@ -152,7 +153,7 @@ def livery(sc, skin, out_path):
 
     # ---------------- side pods (u: metres, panel 'front' tells which end is the front)
     for key in ("pod_L", "pod_R"):
-        if key not in sc.panels:              # the rental v1 has no side pods
+        if key not in sc.panels or sc.panels[key].get("kind") == "v1":     # the v1's: _pods_fleet_v1
             continue
         pd = sc.panels[key]
         P = Panel(img, ATLAS[key], pd["u"], pd["v"])
@@ -426,6 +427,29 @@ def _nose_fleet(img, sc, v1):
         _velopark(P, s * 0.477, r(7.55), 0.046)
     # low on the face, just over the protector's top tube (the studio front and 3/4 shots; it sat in the face's upper half)
     P.text("TECHSPEED", 0.0, r(9) + (r(8) - r(9)) * 0.62, 0.055, WHITE, font=LOGO_FONT, shear=0, width_m=0.40)
+
+
+def _pods_fleet_v1(img, sc):
+    """The v1's small side pods (kart_model._pods_v1; u: drawn y, the front at +u on the right and -u on the left, v:
+    height; protector-v1-side-3q.jpg): red over the rounded top and down the outer face's upper edge, a gold pinstripe
+    under it, black below with TECHSPEED and RACING EQUIPMENT in white just over the band (its top 0.155)."""
+    for key in ("pod_L", "pod_R"):
+        pd = sc.panels.get(key)
+        if not pd or pd.get("kind") != "v1":
+            continue
+        P = Panel(img, ATLAS[key], pd["u"], pd["v"])
+        P.fill(BLACK)
+        f = pd["front"]
+        u0, u1 = sorted((f * pd["y"][0], f * pd["y"][1]))
+        zb, zt = pd["z"]
+        red = zt - 0.035
+        P.poly([(u0 - 0.02, red), (u1 + 0.02, red), (u1 + 0.02, pd["v"][1]), (u0 - 0.02, pd["v"][1])], RED)
+        P.poly([(u0 - 0.02, red - 0.006), (u1 + 0.02, red - 0.006), (u1 + 0.02, red - 0.003),
+                (u0 - 0.02, red - 0.003)], GOLD)
+        mid = (u0 + u1) / 2
+        width = min(0.26, (u1 - u0) * 0.8)
+        P.text("TECHSPEED", mid, 0.187, 0.024, WHITE, width_m=width)
+        P.text("RACING EQUIPMENT", mid, 0.166, 0.010, WHITE, font=TEXT_FONT, shear=0, width_m=width * 0.75)
 
 
 def _panel_fleet(img, sc, skin, v1):
@@ -762,60 +786,162 @@ SKINS["rental"] = _fleet("v2")
 SKINS["rental_v1"] = _fleet("v1")
 
 
-def tyre(out_path, used=False):
-    """Kart slick (the rentals' MG tyres: steering-pedals-front-axle.jpg, side-right.jpg). u runs once round
-    the tyre, v across it from the inner bead (0) over the tread (~0.30-0.70) to the outer bead (1), the outer
-    sidewall ~0.80-0.93 (kart_model.tyre_mesh). Satin black rubber; on the outer sidewall two cream MG badges
-    near the shoulder, a small white barcode label by the rim and moulded wear marks on the shoulder. New
-    tyres carry one thin red line on the tread, slightly to the inner side; it wears off, so used tyres have
-    none, and a scuffed grey tread with streaks of picked-up rubber (protector-v2-rear-row.jpg)."""
-    w, h = 2048, 512
+def _tyre_layers(used):
+    """The tyre texture's layers on a 4096 x 1024 canvas (u round the tyre, v across it: kart_model.TYRE_V_*, the
+    image's top row v = 1, the outer bead): albedo (sRGB 0-255), height (mm, the moulded relief) and roughness."""
+    W, H = 4096, 1024
     rng = np.random.default_rng(1)
-    a = np.full((h, w), 27.0) + rng.normal(0, 2.0, (h, w))
-    img = np.stack([a, a, a], -1)
-    row = lambda v: int(round((1 - v) * h))                                        # noqa: E731
-    # the same rubber all over (the tread was a darker band with a hard edge, the sidewalls lighter); worn
-    # tyres get a light scuff on the tread fading out over the shoulders, no band
-    vs = 1 - (np.arange(h) + 0.5) / h
-    tread = np.clip(np.minimum(vs - 0.28, 0.72 - vs) / 0.06, 0, 1)[:, None]      # 0 on the sidewalls, 1 on the tread
+    vs = 1 - (np.arange(H) + 0.5) / H                     # v of each row
+    row = lambda v: int(round((1 - v) * H))                                         # noqa: E731
+    mirror = np.minimum(vs, 1 - vs)                       # distance in v from the nearer bead: both sides alike
+
+    def band(v0, v1, soft=0.004):                          # 1 between v0 and v1 (on both sides), soft edges
+        return np.clip(np.minimum(mirror - v0, v1 - mirror) / soft + 0.5, 0, 1)[:, None] * np.ones((1, W))
+
+    def ridge(v, half, soft=0.0015):                       # a rounded ring at v (both sides)
+        d = np.abs(mirror - v)
+        return (np.clip(1 - (d / (half + soft)) ** 2, 0, 1))[:, None] * np.ones((1, W))
+
+    def lowfreq(scale, amp, seed):                         # soft mottling
+        r = np.random.default_rng(seed).normal(0, 1, (max(2, H // scale), max(2, W // scale)))
+        im = Image.fromarray(((r * 40) + 128).clip(0, 255).astype(np.uint8)).resize((W, H), Image.BICUBIC)
+        return (np.asarray(im, float) - 128) / 40 * amp
+
+    tread = band(TYRE_V_TREAD, 0.51, 0.03)                 # 1 on the tread, fading over the shoulders
+    shoulder = band(TYRE_V_SHOULDER, TYRE_V_TREAD, 0.02) * (1 - tread)
+    wall = band(TYRE_V_SIDEWALL, TYRE_V_SHOULDER, 0.01)
+    # albedo: one rubber, the sidewalls a touch cooler and lighter than the tread; mottled, a little grey-brown
+    # dust down by the rim
+    base = 25.0 + lowfreq(64, 1.6, 2) + rng.normal(0, 1.2, (H, W))
+    rgb = np.stack([base, base, base], -1)
+    rgb += (wall * 2.5)[..., None] * np.array([0.9, 1.0, 1.15])
+    dust = (np.clip(1 - (mirror - TYRE_V_RIM) / (TYRE_V_SIDEWALL + 0.05 - TYRE_V_RIM), 0, 1) * (mirror > 0.02))[:, None]
+    rgb += (dust * (4 + lowfreq(32, 2.5, 4)))[..., None] * np.array([1.15, 1.0, 0.8])
+    # roughness: satin sidewalls (fresh moulding), a matte tread, the shoulders between
+    rough = 0.52 + 0.30 * tread + 0.14 * shoulder + lowfreq(48, 0.03, 6)
+    height = np.zeros((H, W))
     if used:
-        streaks = rng.normal(0, 3.0, (h, 1)) * np.ones((1, w))
-        img += (tread * (7 + streaks))[..., None]
-        blobs = (rng.random((h, w)) < 0.003) & (tread[:, 0:1] > 0.5)
-        img[blobs] = 16
+        # scuffed: a grey tread with streaks along the tyre and dark marbles of picked-up rubber, fading over the
+        # shoulders (protector-v2-rear-row.jpg)
+        streaks = np.repeat(rng.normal(0, 4.0, (H, 1)), W, 1) + lowfreq(16, 2.0, 7)
+        rgb += ((tread + 0.4 * shoulder) * (13 + streaks))[..., None]
+        blobs = (rng.random((H, W)) < 0.0012) & (tread > 0.5)
+        blob_im = Image.fromarray((blobs * 255).astype(np.uint8)).filter(ImageFilter.MaxFilter(3))
+        rgb[np.asarray(blob_im) > 0] = 15
     else:
+        # new: one thin red line on the tread, a little to the inner side, and the mould's skin a touch glossier
         y = row(TYRE_LINE_V)
-        img[y - 2:y + 2, :, :] = (150, 22, 20)
-    im = Image.fromarray(np.clip(img, 0, 255).astype(np.uint8)).filter(ImageFilter.GaussianBlur(0.7))
-    d = ImageDraw.Draw(im)
-    # wear indicator holes along both shoulders, a moulded triangle beside every fourth
-    for k in range(48):
-        x = (k + 0.5) / 48 * w
-        for v in (0.69, 0.31):
-            d.ellipse([x - 2, row(v) - 2, x + 2, row(v) + 2], fill=(12, 12, 12))
+        rgb[y - 4:y + 4] = (150, 22, 20)
+        rough -= 0.10 * tread
+    # the grain along the tread (it rolls one way), as fine streaks in the shine and a faint relief
+    grain = np.repeat(rng.normal(0, 1, (H, 1)), W, 1) * 0.5 + rng.normal(0, 1, (H, W)) * 0.5
+    rough += 0.05 * grain * tread
+    height += 0.01 * grain * tread
+    # the moulding: a rim line ridge round each sidewall by the flange, fine rings under it, the mould's parting
+    # line round the middle of the sidewall
+    rim_line = ridge(TYRE_V_RIM + 0.028, 0.0045)
+    height += 0.55 * rim_line
+    rough += 0.06 * rim_line
+    rings = band(TYRE_V_RIM + 0.004, TYRE_V_RIM + 0.022, 0.002)
+    height += 0.05 * rings * np.sin(vs * 2 * np.pi * 220)[:, None]
+    height += 0.12 * ridge(1 - 0.835, 0.0012)               # parting line (v 0.835 / 0.165)
+    # raised lettering and marks, drawn into masks (the outer sidewall's upside down: the text's top points out of
+    # the tyre, towards the shoulder, down the image; the inner sidewall's upright, which reads right from inside)
+    relief = Image.new("L", (W, H), 0)          # raised moulding
+    hole = Image.new("L", (W, H), 0)            # recessed (wear indicators)
+    decal = Image.new("RGBA", (W, H), (0, 0, 0, 0))   # printed badges and labels
+    rd, hd = ImageDraw.Draw(relief), ImageDraw.Draw(hole)
+
+    def text(s, font, px, u, v, outer_side, spacing=0):
+        f = ImageFont.truetype(font, px)
+        x0, y0, x1, y1 = f.getbbox(s)
+        tw = int(f.getlength(s) + spacing * (len(s) - 1))
+        lab = Image.new("L", (tw + 8, y1 - y0 + 8), 0)
+        ld = ImageDraw.Draw(lab)
+        x = 4.0
+        for ch in s:
+            ld.text((x, 4 - y0), ch, font=f, fill=255)
+            x += f.getlength(ch) + spacing
+        if outer_side:
+            lab = lab.rotate(180)
+        cx, cy = int(u * W), row(v)
+        for dx in (-W, 0, W):                   # wrap round the seam
+            relief.paste(255, (cx - lab.width // 2 + dx, cy - lab.height // 2), lab)
+
+    for k in range(2):
+        o = k * 0.5
+        # outer sidewall: the brand moulded big, the compound and TUBELESS, a rotation arrow
+        text("MG  KART TYRES", LOGO_FONT, 54, 0.02 + o, 0.800, True, spacing=6)
+        text("SH  COMPOUND", TEXT_FONT, 30, 0.13 + o, 0.865, True, spacing=4)
+        text("TUBELESS", TEXT_FONT, 34, 0.40 + o, 0.800, True, spacing=6)
+        text("ROTATION", TEXT_FONT, 24, 0.43 + o, 0.865, True, spacing=3)
+        ax, ay = int((0.465 + o) * W), row(0.865)
+        rd.polygon([(ax - 46, ay - 4), (ax - 10, ay - 4), (ax - 10, ay - 12), (ax, ay), (ax - 10, ay + 12),
+                    (ax - 10, ay + 4), (ax - 46, ay + 4)], fill=255)
+        # inner sidewall: smaller moulding
+        text("MG", LOGO_FONT, 40, 0.10 + o, 0.20, False, spacing=4)
+        text("TUBELESS  SH", TEXT_FONT, 26, 0.30 + o, 0.20, False, spacing=4)
+        text("MOUNT THIS SIDE IN", TEXT_FONT, 20, 0.30 + o, 0.14, False, spacing=3)
+    # wear indicator holes along both shoulders, a moulded triangle beside every fourth on the outside
+    for k in range(64):
+        x = (k + 0.5) / 64 * W
+        for v in (1 - TYRE_V_SHOULDER - 0.035, TYRE_V_SHOULDER + 0.035):
+            hd.ellipse([x - 5, row(v) - 5, x + 5, row(v) + 5], fill=255)
         if k % 4 == 0:
-            y = row(0.74)
-            d.polygon([(x - 7, y + 6), (x + 7, y + 6), (x, y - 7)], outline=(52, 52, 52))
-    # the outer sidewall: two MG badges and a barcode label. The text's top points out of the tyre (towards
-    # the shoulder, down the image), so it is drawn upside down.
-    badge_h = row(0.800) - row(0.885)
+            y = row(1 - TYRE_V_SHOULDER + 0.012)
+            rd.polygon([(x - 14, y + 11), (x + 14, y + 11), (x, y - 13)], outline=255, width=3)
+    # the printed MG badges near the shoulder and a barcode label down by the rim
+    badge_h = row(0.770) - row(0.835)
+    dd = ImageDraw.Draw(decal)
     for u in (0.25, 0.75):
-        bw, bh = int(badge_h * 2.3), badge_h
+        bw, bh = int(badge_h * 2.2), badge_h
         lab = Image.new("RGBA", (bw, bh), (0, 0, 0, 0))
         ld = ImageDraw.Draw(lab)
-        cream = (236, 226, 204) if not used else (196, 188, 172)
+        cream = (236, 226, 204) if not used else (190, 182, 166)
         ld.rounded_rectangle([0, 0, bw - 1, bh - 1], bh // 2, fill=cream + (255,))
-        f = ImageFont.truetype(LOGO_FONT, int(bh * 0.78))
+        f = ImageFont.truetype(LOGO_FONT, int(bh * 0.74))
         ld.text((bw / 2, bh / 2), "MG", font=f, fill=(196, 28, 30, 255), anchor="mm")
         lab = lab.transform(lab.size, Image.AFFINE, (1, -0.25, 0.25 * bh / 2, 0, 1, 0), resample=Image.BICUBIC)
         lab = lab.rotate(180)
-        im.paste(lab, (int(u * w - bw / 2), row(0.885)), lab)
-        bx = int((u + 0.06) * w)
-        d.rectangle([bx, row(0.925), bx + 26, row(0.895)], fill=(226, 226, 222))
-        for i in range(9):
+        decal.paste(lab, (int(u * W - bw / 2), row(0.835)), lab)
+        bx = int((u + 0.06) * W)
+        y0, y1 = row(0.900), row(0.872)
+        dd.rectangle([bx, y0, bx + 60, y1], fill=(222, 222, 216, 255))
+        for i in range(14):
             if (i * 7) % 3:
-                d.line([(bx + 3 + i * 2.5, row(0.92)), (bx + 3 + i * 2.5, row(0.90))], fill=(30, 30, 30), width=1)
+                dd.line([(bx + 6 + i * 3.6, y0 + 5), (bx + 6 + i * 3.6, y1 - 6)], fill=(30, 30, 30, 255), width=2)
+    rel = np.asarray(relief.filter(ImageFilter.GaussianBlur(1.2)), float) / 255
+    hol = np.asarray(hole.filter(ImageFilter.GaussianBlur(1.5)), float) / 255
+    dec = np.asarray(decal, float)
+    da = dec[..., 3:] / 255
+    height += 0.6 * rel - 0.9 * hol + 0.05 * da[..., 0]
+    rgb += (rel * 6.0)[..., None]                    # the raised letters' tops matte, so a little lighter
+    rgb -= (hol * 10.0)[..., None]
+    if used:
+        rgb += (rel * 4.0)[..., None]                # dust caught on them
+    rgb = rgb * (1 - da) + dec[..., :3] * da
+    rough += 0.18 * rel + 0.3 * hol
+    rough = rough * (1 - da[..., 0]) + 0.36 * da[..., 0]     # the badges' print a satin
+    return rgb, height, np.clip(rough, 0.05, 1.0)
+
+
+def tyre(out_path, used=False, maps=False):
+    """Kart slick (the rentals' MG tyres: steering-pedals-front-axle.jpg, side-right.jpg). u runs once round the
+    tyre, v across it from the inner bead (0) over the tread to the outer bead (1), the rows kart_model.TYRE_V_*
+    (the same on the front and rear tyres). Black rubber with moulded relief: raised lettering, a rim line ridge
+    and fine rings by the rim, the parting line round the sidewall, wear indicator holes on the shoulders; two
+    cream MG badges printed near the outer shoulder and a barcode label by the rim. Satin sidewalls, a matte tread.
+    New tyres carry one thin red line on the tread, slightly to the inner side; used tyres have none and a scuffed
+    grey tread with streaks of picked-up rubber (protector-v2-rear-row.jpg). With maps, the surface maps beside it
+    (_surface_maps: tyre_rough.png, tyre_nrm.png, tyre_maps.png; shared by the new and used tyres)."""
+    rgb, height, rough = _tyre_layers(used)
+    im = Image.fromarray(np.clip(rgb, 0, 255).astype(np.uint8)).resize((2048, 512), Image.LANCZOS)
     im.save(out_path)
+    if maps:
+        hm = np.asarray(Image.fromarray(height.astype(np.float32)).resize((2048, 1024), Image.BOX), float)
+        rm = np.asarray(Image.fromarray(rough.astype(np.float32)).resize((2048, 1024), Image.BOX), float)
+        # the relief in mm, a texel ~0.39 mm round the tyre and ~0.22 mm across the sidewall
+        _surface_maps(out_path, hm, rm, (1 / 0.39, 1 / 0.22))
 
 
 def carbon(out_path):
@@ -838,8 +964,9 @@ def _surface_maps(out_path, height, rough, strength):
     +x right, +y up the image, DirectX green) and <name>_maps.png (Assetto Corsa's txMaps: specular, gloss and
     reflection, each 1 - roughness, the reflection weaker)."""
     root = out_path[:-4]
-    gx = (np.roll(height, -1, 1) - np.roll(height, 1, 1)) * 0.5 * strength
-    gy = (np.roll(height, -1, 0) - np.roll(height, 1, 0)) * 0.5 * strength
+    sx, sy = strength if isinstance(strength, tuple) else (strength, strength)    # (across, up the image)
+    gx = (np.roll(height, -1, 1) - np.roll(height, 1, 1)) * 0.5 * sx
+    gy = (np.roll(height, -1, 0) - np.roll(height, 1, 0)) * 0.5 * sy
     nz = 1.0 / np.sqrt(1 + gx ** 2 + gy ** 2)
     nrm = np.stack([0.5 - 0.5 * gx * nz, 0.5 + 0.5 * gy * nz, 0.5 + 0.5 * nz], -1)
     Image.fromarray((nrm * 255).clip(0, 255).astype(np.uint8)).save(root + "_nrm.png")
@@ -1027,7 +1154,7 @@ def generate(sc, out_dir):
     """Write the source textures of one variant; body_livery.png is the fleet's first livery, the one the .blend
     shows (the build paints the others, see skins_dir)."""
     os.makedirs(out_dir, exist_ok=True)
-    tyre(os.path.join(out_dir, "tyre.png"))
+    tyre(os.path.join(out_dir, "tyre.png"), maps=True)
     tyre(os.path.join(out_dir, "tyre_used.png"), used=True)
     carbon(os.path.join(out_dir, "carbon.png"))
     grip_dimple(os.path.join(out_dir, "grip_dimple.png"))

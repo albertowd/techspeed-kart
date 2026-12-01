@@ -20,6 +20,8 @@ MATERIALS = {
     "protector":        dict(color=(0.025, 0.025, 0.025), metal=0.1, rough=0.5),
     # metal parts
     "steel":            dict(color=(0.75, 0.75, 0.76), metal=1.0, rough=0.18),
+    # the bolts, nuts and studs: a darker, duller steel than the polished wheels (the user: they read chromed)
+    "bolt_steel":       dict(color=(0.40, 0.40, 0.42), metal=0.9, rough=0.40),
     "aluminium":        dict(color=(0.80, 0.80, 0.82), metal=1.0, rough=0.3),
     "black_anodized":   dict(color=(0.03, 0.03, 0.035), metal=0.8, rough=0.35),
     "brake_disc":       dict(color=(0.12, 0.12, 0.12), metal=0.9, rough=0.4),
@@ -30,7 +32,11 @@ MATERIALS = {
     "chrome":           dict(color=(0.95, 0.95, 0.96), metal=0.8, rough=0.15),   # the twin exhaust tips (some diffuse: full
                                                                                  # metal showed only the dark cover round them)
     # wheels
-    "tyre":             dict(color=(1, 1, 1), metal=0.0, rough=0.8, texture="tyre.png"),
+    # moulded rubber: satin sidewalls, matte tread, raised lettering (textures.tyre and its surface maps); in AC the
+    # game's tyre shader (ac_tyre; ac_shine: ksSpecular, ksSpecularEXP, fresnelMaxLevel), the only one CSP knows tyres by
+    "tyre":             dict(color=(1, 1, 1), metal=0.0, rough=0.8, texture="tyre.png",
+                             rough_map="tyre_rough.png", normal_map="tyre_nrm.png", ac_tyre=True,
+                             ac_shine=(0.35, 28.0, 0.02)),
     "rim_black":        dict(color=(0.03, 0.03, 0.035), metal=0.7, rough=0.35),
     "rim_alu":          dict(color=(0.86, 0.86, 0.88), metal=0.7, rough=0.32),   # satin polished aluminium: a mirror
                                                                                  # face only showed the dark protector

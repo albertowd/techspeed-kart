@@ -23,7 +23,7 @@ centrifugal clutch, a governed engine and a solid rear axle.
 
 - **Rental v2:** the steel tube protector all round, side pods, an engine cover, the fuel filler in the left pod and
   a ballast box beside it.
-- **Rental v1:** a flat protector band on rubber buffers, no side pods and the engine in the open.
+- **Rental v1:** a flat protector band on rubber buffers, two small side pods and the engine in the open.
 
 In BeamNG.drive the three rentals of each version share one chassis, so they weigh the same there (190 kg v2,
 182 kg v1).
@@ -55,6 +55,7 @@ The karts run in plain Assetto Corsa, but with [Custom Shaders Patch](https://ac
   to move.
 - Clutch heat (see below).
 - The engine sounding louder from the cockpit than from outside, and the pedals and the driver's feet moving.
+- Tyres that change with the rain, and a nose and rear cover that crumple in crashes.
 
 ## Driving them
 
@@ -66,9 +67,10 @@ The karts run in plain Assetto Corsa, but with [Custom Shaders Patch](https://ac
   slow corners with some speed and it stays well below that. BeamNG.drive shows a warning at 150 °C; in Assetto
   Corsa the temperature shows in CSP's Lua debug app.
 - **Top speed:** the Hondas keep their stock speed governor, which starts closing the throttle at 3750 rpm. On its
-  own a 9hp runs out of breath at about 72 km/h; behind another kart, or pushed in a bump draft, it gains up to
-  ~3 km/h before the governor stops it. The 11hp and 13hp have taller sprockets (26/65 and 27/65 against the 9hp's
-  24/65), so they reach about 78 and 81 km/h. The sprocket can be changed in the setup.
+  own a 9hp runs out of breath at about 72 km/h; in Assetto Corsa, behind another kart or pushed in a bump draft,
+  it gains up to ~3 km/h before the governor stops it (BeamNG.drive has no slipstream). The 11hp and 13hp have
+  taller sprockets (26/65 and 27/65 against the 9hp's 24/65), so they reach about 78 and 81 km/h. In Assetto Corsa
+  the sprocket can be changed in the setup.
 - **Fuel:** as at the track, a rental runs two 25-minute heats on one tank. A full 6 l tank lasts ~55 min on the 9hp
   and ~45 min on the 13hp, and the 4 l the karts start with lasts a heat. The AI in Assetto Corsa plans its fuel
   from the same figures.
@@ -76,9 +78,14 @@ The karts run in plain Assetto Corsa, but with [Custom Shaders Patch](https://ac
 
 ## Known issues
 
-- The physics are a first version, not yet tuned by driving.
+- The physics are matched to videos of the real karts (top speeds, the 13hp's pull on the straights), but the
+  handling isn't tuned by driving yet.
+- BeamNG.drive: its tyres roll much harder than real ones, so the karts carry less air drag there to reach the same
+  top speeds; they coast down quicker than in Assetto Corsa.
 - BeamNG.drive: the steering wheel's direction and the driver camera still need a look.
-- No damage model. In Assetto Corsa the karts have lower-detail models for distance; in BeamNG.drive they don't.
+- In Assetto Corsa the karts have lower-detail models for distance; BeamNG.drive has a light model to pick for
+  AI grids instead. Damage: in BeamNG.drive the bodywork dents and comes off; in Assetto Corsa (with CSP) the nose
+  and rear cover crumple.
 
 ## Credits
 

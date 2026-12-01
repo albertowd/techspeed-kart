@@ -36,7 +36,10 @@ def swap_skin_textures(skin_dir, base_dir):
         for mat in bpy.data.materials:
             if mat.node_tree:
                 for nd in mat.node_tree.nodes:
-                    if nd.type == "TEX_IMAGE" and nd.image is not None and nd.image.name.startswith(stem):
+                    # the colour image only, by its file name: the tyre's surface maps (tyre_rough.png, tyre_nrm.png)
+                    # start with the same stem, and swapped for the colour they turned the tyres into mirrors
+                    if (nd.type == "TEX_IMAGE" and nd.image is not None
+                            and os.path.basename(bpy.path.abspath(nd.image.filepath)) == stem + ".png"):
                         nd.image = new
 
 
@@ -66,7 +69,9 @@ def beamng_thumbs():
         first = sorted(os.listdir(skins_dir))[0]
         p = os.path.join(skins_dir, first, "preview.jpg")
         if os.path.exists(p):
-            Image.open(p).resize((500, 281), Image.LANCZOS).save(os.path.join(vdir, pc + ".jpg"), quality=90)
+            im = Image.open(p).resize((500, 281), Image.LANCZOS)
+            for suffix in ("", "_light"):                 # the light-model configuration too (export_beamng.LIGHT)
+                im.save(os.path.join(vdir, pc + suffix + ".jpg"), quality=90)
     p = os.path.join(vdir, "rental_13hp.jpg")
     if os.path.exists(p):
         Image.open(p).save(os.path.join(vdir, "default.jpg"))

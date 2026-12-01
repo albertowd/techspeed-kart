@@ -1,12 +1,12 @@
 Title: techspeed-kart
-Version: 0.1.2
-Tag line: The Techspeed rental (9, 11 and 13 hp) and 125cc racing karts, for Assetto Corsa and BeamNG.drive.
+Version: 0.2.0
+Tag line: The Techspeed rental karts from Velopark (v2 and v1, 9, 11 and 13 hp), for Assetto Corsa and BeamNG.drive.
 
 ----- paste everything below into the description -----
 
 [HEADING=1]techspeed-kart[/HEADING]
 
-The Techspeed karts raced at Velopark, Brazil: the rental kart with its steel perimeter protector in three Honda engine versions, and the racing kart without the protector with a 125cc two-stroke. Modelled from photos of the real karts, for Assetto Corsa and BeamNG.drive.
+The Techspeed rental karts from Velopark, Brazil, for Assetto Corsa and BeamNG.drive: the v2 with the steel tube protector and the earlier v1 with the rubber band, each with three Honda engines (9, 11 and 13 hp). Modelled from photos of the real karts and driving like them: one gear, a centrifugal clutch, a governed engine and a solid rear axle.
 
 [SCREENSHOT: ../docs/screens/1-rental.jpg]
 
@@ -15,35 +15,38 @@ The Techspeed karts raced at Velopark, Brazil: the rental kart with its steel pe
 [HEADING=2]Karts[/HEADING]
 
 [TABLE]
-[TR][TH]Kart[/TH][TH]Engine[/TH][TH]Power[/TH][TH]Weight with driver[/TH][TH]Brakes[/TH][/TR]
-[TR][TD]Techspeed Rental v2 9hp[/TD][TD]Honda GX270[/TD][TD]9 hp[/TD][TD]190 kg[/TD][TD]Rear[/TD][/TR]
-[TR][TD]Techspeed Rental v2 11hp[/TD][TD]Honda GX340[/TD][TD]11 hp[/TD][TD]195 kg[/TD][TD]Rear[/TD][/TR]
-[TR][TD]Techspeed Rental v2 13hp[/TD][TD]Honda GX390[/TD][TD]13 hp[/TD][TD]196 kg[/TD][TD]Rear[/TD][/TR]
-[TR][TD]Techspeed Rental v1 9hp[/TD][TD]Honda GX270[/TD][TD]9 hp[/TD][TD]182 kg[/TD][TD]Rear[/TD][/TR]
-[TR][TD]Techspeed Rental v1 11hp[/TD][TD]Honda GX340[/TD][TD]11 hp[/TD][TD]187 kg[/TD][TD]Rear[/TD][/TR]
-[TR][TD]Techspeed Rental v1 13hp[/TD][TD]Honda GX390[/TD][TD]13 hp[/TD][TD]188 kg[/TD][TD]Rear[/TD][/TR]
-[TR][TD]Techspeed Racing 125[/TD][TD]125cc two-stroke[/TD][TD]about 29 hp[/TD][TD]160 kg[/TD][TD]Front and rear[/TD][/TR]
+[TR][TH]Kart[/TH][TH]Engine[/TH][TH]Top speed[/TH][TH]Weight with driver[/TH][TH]Brakes[/TH][/TR]
+[TR][TD]Techspeed Rental v2 9hp[/TD][TD]Honda GX270[/TD][TD]~72 km/h[/TD][TD]190 kg[/TD][TD]Rear[/TD][/TR]
+[TR][TD]Techspeed Rental v2 11hp[/TD][TD]Honda GX340[/TD][TD]~78 km/h[/TD][TD]195 kg[/TD][TD]Rear[/TD][/TR]
+[TR][TD]Techspeed Rental v2 13hp[/TD][TD]Honda GX390[/TD][TD]~81 km/h[/TD][TD]196 kg[/TD][TD]Rear[/TD][/TR]
+[TR][TD]Techspeed Rental v1 9hp[/TD][TD]Honda GX270[/TD][TD]~72 km/h[/TD][TD]182 kg[/TD][TD]Rear[/TD][/TR]
+[TR][TD]Techspeed Rental v1 11hp[/TD][TD]Honda GX340[/TD][TD]~78 km/h[/TD][TD]187 kg[/TD][TD]Rear[/TD][/TR]
+[TR][TD]Techspeed Rental v1 13hp[/TD][TD]Honda GX390[/TD][TD]~81 km/h[/TD][TD]188 kg[/TD][TD]Rear[/TD][/TR]
 [/TABLE]
 
 [LIST]
-[*][B]Rental v2:[/B] the kart from the rental sessions, with the black steel protector all around, side pods, an engine cover, full rear bumper with its reflector stickers and a governed Honda GX engine on a centrifugal clutch.
-[*][B]Rental v1:[/B] the earlier rental, with a flat black protector band on rubber buffers instead of the steel tubes, no side pods and the engine in the open.
-[*][B]Racing 125:[/B] the race chassis without the protector, water-cooled 125cc direct drive with the radiator on the left and brakes on all four wheels. Its engine figures are an estimate until the real ones are in.
+[*][B]Rental v2:[/B] the kart from the rental sessions, with the black steel protector all round, side pods, an engine cover, the fuel filler in the left pod and a ballast box beside it.
+[*][B]Rental v1:[/B] the earlier rental, with a flat black protector band on rubber buffers instead of the steel tubes, two small side pods and the engine in the open.
 [/LIST]
 
-[SCREENSHOT: ../docs/screens/2-racing.jpg]
+[SCREENSHOT: ../docs/screens/2-rental-v1.jpg]
 
 [HEADING=2]Features[/HEADING]
 
 [LIST]
-[*]Chassis, spindles, axle, brakes, engines, seat and bodywork modelled from photos of the real karts.
+[*]Chassis, spindles, axle, brakes, engines, seat, wheels and bodywork modelled from photos of the real karts.
 [*]No driving aids, no lights, no LEDs, like the real karts.
-[*]Direct drive with a centrifugal clutch, solid rear axle and the sprocket choices of the real karts.
+[*]One gear and a centrifugal clutch that bites at 2200 rpm and locks at 2800; the brake pedal frees it, as on the real rentals. It heats up while it slips, and slow corners taken flat out can ruin it.
+[*]Honda's stock governor and the real karts' sprockets: top speeds matched to videos of the real karts at Velopark (~72, ~78 and ~81 km/h), and up to ~3 km/h more in a draft in Assetto Corsa.
+[*]Brakes on the rear axle only, and a tank that lasts two 25-minute heats.
 [*]The rental fleets' real liveries, karts 1 to 36, every third one on worn tyres.
-[*]BeamNG.drive: a soft-body kart with a rigid steel frame and plastic bodywork that shakes on its mounts.
+[*]Assetto Corsa: lower-detail models for karts far away. Custom Shaders Patch is needed for the single gear and the clutch heat, the tyres changing with the rain, and the nose and rear cover crumpling in crashes.
+[*]BeamNG.drive: a soft-body kart with a rigid steel frame and plastic bodywork that shakes on its mounts, dents and comes off in crashes, and a light version of each kart for big AI grids.
 [/LIST]
 
 [SCREENSHOT: ../docs/screens/3-rental-rear.jpg]
+
+[SCREENSHOT: ../docs/screens/4-rental-v1-side.jpg]
 
 [SCREENSHOT: ../docs/liveries.jpg]
 

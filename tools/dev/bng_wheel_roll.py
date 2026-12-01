@@ -9,6 +9,12 @@ rest lengths times precompression. The floor stops tyre nodes and grips them wit
 
     python tools/dev/bng_wheel_roll.py                 # front and rear wheels of the built rental kart
     python tools/dev/bng_wheel_roll.py --pigeon        # the stock pigeon race tyre, for comparison
+    python tools/dev/bng_wheel_roll.py --drag          # the four tyres' rolling drag against speed
+
+Rolling drag is what the floor's friction pushes back on the tread in steady rolling: the axle carries the wheel
+at a fixed speed, so in the late half of the run the mean of it is the force the kart has to push the wheel with.
+The kart's small, stiff tyres spinning fast lose energy on every tread node that lands, which grows with speed
+(crr ~0.05 at 8 m/s, ~0.12 at 20 m/s): export_beamng.BNG_TYRE_DRAG takes its table from --drag.
 """
 import math
 import os
@@ -76,6 +82,7 @@ def simulate(w, n1, n2, load, speed=8.0, seconds=1.5, mu=1.0, report=True, label
     A, B = S["A"], S["B"]
     steps = int(seconds / DT)
     rec = []
+    drag = []                                     # floor friction on the tread along -x, late half
     centre0 = x[[0, 1]].mean(0)
     for k in range(steps):
         d = x[B] - x[A]
@@ -114,7 +121,10 @@ def simulate(w, n1, n2, load, speed=8.0, seconds=1.5, mu=1.0, report=True, label
             vt = v[pen] - np.einsum("ij,ij->i", v[pen], nrm)[:, None] * nrm
             s = np.linalg.norm(vt, axis=1)
             dv = np.minimum(s, mu * J)
-            v[pen] -= vt / np.maximum(s, 1e-9)[:, None] * dv[:, None]
+            dvv = vt / np.maximum(s, 1e-9)[:, None] * dv[:, None]
+            v[pen] -= dvv
+        if k * DT > seconds * 0.5:
+            drag.append((mass[pen, None] * dvv)[:, 0].sum() / DT if pen.any() else 0.0)
         # axle nodes: carried along at the kart's speed, free to move up and down only
         v[0, :2] = v[1, :2] = (speed, side)          # side: sideways speed of the axle, as in a slip angle
         vz = v[[0, 1], 2].mean()
@@ -140,6 +150,8 @@ def simulate(w, n1, n2, load, speed=8.0, seconds=1.5, mu=1.0, report=True, label
               "vibration %.2f J -> %.2f J, tread closest to the axle %.4f (rim %.4f)"
               % (label, late[:, 1].mean(), R_free, spin, abs(late[:, 3]).max() * 1000, rec[5:25, 4].mean(),
                  late[:, 4].mean(), rec[:, 5].min(), w["hubRadius"]))
+        print("   rolling drag %.1f N (crr %.4f)" % (np.mean(drag), np.mean(drag) / load))
+    simulate.drag = float(np.mean(drag))
     return rec
 
 
@@ -158,7 +170,20 @@ def main():
         return
     sys.path.insert(0, os.path.join(wm.ROOT, "tools"))
     from cars import CARS  # noqa: E402
-    car = CARS.get("rental_9hp") or next(iter(CARS.values()))
+    car = CARS.get("techspeed_rental_9hp") or next(iter(CARS.values()))
+    if "--drag" in sys.argv:
+        wheels = {name[0]: (w, n1, n2) for name, w, n1, n2, _ in wm.kart_wheels()}
+        rows = []
+        for speed in (4.0, 8.0, 12.0, 16.0, 20.0, 24.0):
+            total = 0.0
+            for axle, (w, n1, n2) in wheels.items():
+                share = car.get("front_weight", 0.42) if axle == "F" else 1 - car.get("front_weight", 0.42)
+                simulate(w, n1, n2, car["mass"] * 9.81 * share / 2, speed, report=False)
+                total += 2 * simulate.drag
+            rows.append((speed, round(total)))
+            print("%4.0f m/s (%3.0f km/h): four tyres %4.0f N" % (speed, speed * 3.6, total))
+        print("BNG_TYRE_DRAG =", rows)
+        return
     seen = set()
     for name, w, n1, n2, _ in wm.kart_wheels():
         if name[0] in seen:

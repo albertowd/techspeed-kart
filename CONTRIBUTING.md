@@ -22,7 +22,7 @@ The `.blend`, `.fbx`, `.kn5`, `.dds` and `.7z` files and the source textures are
 The tools need Python 3.13 and the packages in `requirements.txt` (`bpy` is Blender as a Python module):
 
 ```
-python -m venv .venv
+py -3.13 -m venv .venv
 .venv\Scripts\pip install -r requirements.txt
 ```
 
@@ -95,9 +95,12 @@ expect:
 - The pieces a crash damages hang from empties of their own under `BODY`, with no offset (`kart_model.DAMAGE_GROUPS`):
   `PART_NOSE`, `PART_FRONT_PANEL`, `PART_POD_L`, `PART_POD_R`, `PART_REAR_COVER`, `PART_SEAT` (the shell; its frame
   stays on `BODY`), `PART_ENGINE`, and the protector cut where its sections are bolted together:
-  `PART_PROTECTOR_FRONT`, `_LEFT`, `_RIGHT` and `_REAR`. Each is its own set of meshes in every game (in BeamNG.drive
-  its own flexbody, on the plastic bodywork's nodes or the frame's), ready for a damage model. A new part joins a group
-  by the start of its name.
+  `PART_PROTECTOR_FRONT`, `_LEFT`, `_RIGHT` and `_REAR`. Each is its own set of meshes in every game. In BeamNG.drive
+  each is its own flexbody: the plastics (nose, front panel, pods, rear cover) on nodes of their own taken from the
+  part's mesh, hung on breakable mounts (one break group per part); the protector's sections the same way, on stiff
+  mounts (the frame keeps its own ring of protector nodes for the crash structure); the seat and engine on the
+  frame's nodes. A new part joins a group by the
+  start of its name.
 - Material names are the keys of `tools/materials.py`; add a new material there.
 - Wheel positions and tyre sizes for the physics are measured from the `WHEEL_` empties and the `tyre` meshes.
 - Modifiers are applied when building. Axes: x right, y forward, z up, origin on the ground halfway between the axles.
@@ -130,6 +133,8 @@ from the driver's bones, kept in `tools/driver_80_skeleton.json` (refresh it fro
   heat. `export_ac.CLUTCH_THERMALS` holds the clutch's thermal numbers for both games.
 - The cockpit plays the exterior sound events (`sfx/GUIDs.txt`), with the engine louder through
   `[AUDIO_VOLUME] ENGINE_INT` in `extension/ext_config.ini`.
+- The tyres use AC's `ksTyres` shader (`MATERIALS['tyre']['ac_tyre']`): CSP finds a wheel's tyre by it, for the rain
+  tyres, dirt and wear. With any other shader its log says `No tyre meshes found: WHEEL_xx`.
 - AC's AI plans its fuel and pit stops from `data/fuel_cons.ini` (`KM_PER_LITER`), not from `car.ini`'s
   `CONSUMPTION`; `export_ac` works it out from the consumption. Without it the AI reckoned a tank lasted one lap,
   pitted on lap 1 and was marked retired. AC's `log.txt` shows the plan (`Max laps with max fuel`).
@@ -139,12 +144,23 @@ then `_LOD_B` (to 40 m), `_LOD_C` (to 150 m) and `_LOD_D`. `blender_bridge.colle
 Subdivision levels lowered, Bevels left out in the far ones, small parts and loose pieces (bolts, nuts) dropped, and
 the rest decimated before its Solidify, never under a floor of triangles per part (flat, low-poly mouldings like the
 nose break apart below it). Their meshes are merged per node and material, and the steering wheel's node is
-`STEER_LR`, as in Kunos' LODs. BeamNG.drive vehicles have no mesh LODs (the stock ones carry none either).
+`STEER_LR`, as in Kunos' LODs. BeamNG.drive vehicles have no mesh LODs (the stock ones carry none either), so the
+same LOD B bake is a second DAE (`tskart_<variant>_light.dae`) and a "Model detail" slot with two parts (full and
+light, `techspeed_detail_<variant>_full` / `_light`) carrying every flexbody and prop; each car has a `_light`
+configuration for AI grids.
 
 `tools/export_beamng.py` writes the Collada meshes and the jbeam: a rigid steel frame with the driver's weight on the
 seat, spindles that steer about the kingpins, a centrifugal clutch (with BeamNG's own clutch heat), a solid rear axle
 and no gearbox device, and the plastic bodywork as its own light, softly mounted part, so only it shakes. The driver
 camera isn't treated as inside a cabin, so the onboard sound isn't muffled.
+
+BeamNG's tyres roll far harder than `cars.py`'s `rolling_crr` (the kart's small, stiff tyres lose energy on every
+tread node that lands: ~230 N for the four at 72 km/h against 47 N). So the BeamNG build keeps each kart's top speed
+from the `cars.py` model (the one AC runs) rather than its losses: the four tyres' drag against speed is
+`export_beamng.BNG_TYRE_DRAG` (measured with `tools/dev/bng_wheel_roll.py --drag`; measure again after changing the
+tyres), the air drag is one CdA for every rental (`bng_drag_scale`: as much as the 9hp can carry with no chain loss
+left, 0.33 m2 now) and each engine's chain loss (`torqueLossCoef`) makes up the rest at its top speed. The export
+prints each engine's top speed and chain loss.
 
 `tools/export_evo.py` (run on its own, not by `build_all.py` yet) is the first stage of an Assetto Corsa EVO version:
 it writes `build/evo/<car>/` for the AC EVO SDK's car editor, one EVO car per kart version with the three engines as
@@ -171,13 +187,15 @@ editor yet.
 rFactor 2 version: a vehicle folder for Mod Mode with the kart's meshes as GMT files, written by `tools/gmt.py`. The
 GMT format isn't documented and no open-source writer existed: `gmt.py`'s docstring has the layout, worked out from
 Studio 397's SkipBarber sample (`ModDev/Vehicles/SkipBarber/maps`) and checked by reading a sample, writing it again
-and comparing every field. rF2 is Y-up, +X left, +Z back, triangles clockwise. The physics aren't made yet: the
-`.veh` files point at the SkipBarber's.
+and comparing every field. rF2 is Y-up, +X left, +Z back, triangles clockwise. `tools/rf2_physics.py` makes
+the physics from the SkipBarber's, with stand-in tyres (see TODO.md).
 
 ## Checks and photo tools
 
 - `tools/dev/bng_step_check.py`: the BeamNG chassis' stability (every build should report `OK` for both).
 - `tools/dev/bng_stability.py`: jbeam nodes too light for their beams.
+- `tools/dev/bng_wheel_roll.py`: a BeamNG wheel rolled on a flat floor and over a kerb (it must roll true and stay on
+  the rim); `--drag` prints the four tyres' rolling drag against speed for `export_beamng.BNG_TYRE_DRAG`.
 - `tools/dev/check_clearance.py`: the seat stays at least 2 cm from the engine and radiator parts.
 - `tools/dev/check_tube_ends.py <variant>`: tube ends that touch nothing (a tube stopping short in the air).
 - `tools/dev/check_faces.py <variant>`: parts the games would draw inside out (AC and BeamNG draw only the front of
@@ -185,6 +203,8 @@ and comparing every field. rF2 is Y-up, +X left, +Z back, triangles clockwise. T
 - `tools/dev/photo_match.py`: renders the source from the cameras of the studio and track photos (fitted to the wheels
   and hubs) and puts each photo over its render in `build/renders/match/<tag>/`; `--set outline=<parts>|<parts>` draws
   each group's silhouette over the photo, the most reliable way to compare shapes.
+- `tools/dev/render_wheels.py [variant]` and `tools/dev/render_supports.py [variant]`: close-ups of the wheels (the
+  tyre's texture, the tyre on the rim) and of the protector's supports and the valves, in `build/renders/`.
 - `tools/dev/lod_check.py <variant>`: the four AC LODs side by side with their triangle counts
   (`build/renders/<variant>_lods.jpg`); look at it after changing `AC_LODS` or a part's modifiers.
 - `tools/dev/photo_reflections.py`: a photo with the paint filtered out, leaving only the reflections, which trace the
@@ -199,7 +219,7 @@ and comparing every field. rF2 is Y-up, +X left, +Z back, triangles clockwise. T
 ## Tested in game
 
 - Assetto Corsa: the rentals drive at Techspeed Velopark: cockpit cameras, steering, the pedals and the driver's feet
-  (with Custom Shaders Patch). CSP loads the car physics script.
+  (with Custom Shaders Patch). CSP loads the car physics script, and the tyres change with the rain.
 - BeamNG.drive 0.40: the rentals drive, with the pedals moving and the previews in the vehicle selector.
 - Not yet seen in game: the driver's new posture in Assetto Corsa, the 36 fleet liveries, the onboard sound in both
   games, the clutch heat, the AI's fuel plan with `fuel_cons.ini`, and the latest bodywork (nose, left pod, ballast
@@ -209,8 +229,11 @@ and comparing every field. rF2 is Y-up, +X left, +Z back, triangles clockwise. T
 
 - The Assetto Corsa sounds come from GoKart 0.5c; ask its authors before releasing them. BeamNG.drive uses the game's
   three-cylinder engine samples.
-- The physics are a first pass, not yet tuned by driving.
+- The physics are matched to videos of the real karts, not yet tuned by driving.
+- BeamNG.drive's karts carry less air drag than AC's to make up for its tyres' rolling losses (see the converters),
+  so they gain little from a draft and coast down quicker.
 - In BeamNG.drive the fuel burn comes from the engine's power and efficiency, so a tank lasts ~3 hours instead of the
   real ~45-55 minutes.
 - In BeamNG.drive, the steering wheel's direction and the driver camera still need a look.
-- No damage model, and no LODs in BeamNG.drive. The AC LODs are not yet seen in game.
+- BeamNG.drive's damage (parts denting and tearing off) and light models are not yet seen in game; the break
+  forces (`PART_MOUNT_BREAK`, `PROTECTOR_BREAK`) are first guesses. The AC LODs are not yet seen in game.

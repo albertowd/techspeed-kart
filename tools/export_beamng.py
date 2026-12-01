@@ -19,9 +19,9 @@ sys.path.insert(0, HERE)
 import blender_bridge as bb  # noqa: E402
 import collada  # noqa: E402
 from cars import ACTIVE_CARS, BUILD_VARIANTS, CARS, built_skins, governed_torque  # noqa: E402
-from export_ac import CLUTCH_THERMALS, hardpoints  # noqa: E402
+from export_ac import AC_LODS, CLUTCH_THERMALS, hardpoints  # noqa: E402
 from kart_model import DRIVER_EYE_BACK, DRIVER_EYE_X, DRIVER_EYE_Z, COL_BASE, COL_PLATE_Z, FLOOR_Z, PEDAL_TRAVEL, SEAT_OFFSET_X, STEER_ARM_END, TIE_ROD_IN_BACK, TIE_ROD_IN_X, Y_F, Y_R, warp_y  # noqa: E402
-from kart_model import PROTECTOR_Z, BAND_SIDE_P, family, VARIANTS, protector_front_y, PROTECTOR_FRONT, PROTECTOR_REAR, PROTECTOR_SIDE, PROTECTOR_SIDE_F, PROTECTOR_SIDE_P  # noqa: E402
+from kart_model import PROTECTOR_Z, BAND_SIDE_P, BAND_ENGINE_X, BAND_PLAN, family, VARIANTS, protector_front_y, PROTECTOR_FRONT, PROTECTOR_REAR, PROTECTOR_SIDE, PROTECTOR_SIDE_F, PROTECTOR_SIDE_P  # noqa: E402
 from materials import MATERIALS  # noqa: E402
 from textures import skins_dir, skins_for as _all_skins  # noqa: E402
 
@@ -58,18 +58,95 @@ COMPOUND = {
 FRAME_DEFORM = 12000         # steel tubes and the raised truss that stands in for their bending stiffness
 AXLE_DEFORM = 20000          # rear hubs on the axle bearings and the frame
 BUMPER_DEFORM = 6000         # perimeter protector and bumpers: the first thing to take a knock
+# the protector's sections (kart_model.PROTECTOR_GROUPS: front, left, right, rear) each drawn on nodes of its own,
+# spread over its tubes as the plastics' are (part_nodes), braced to each other and mounted on the frame. The mounts
+# bend at PROTECTOR_DEFORM and break, a section's all together (one breakGroup), past PROTECTOR_BREAK: a hard crash tears
+# the section off. (On the frame's ring of protector nodes, two to four per section and nearly in one line, with light
+# helper nodes for depth, the tubes swung about and shook in game: the user.) The ring stays in the frame, as before
+PROTECTOR_GROUPS = ("PART_PROTECTOR_FRONT", "PART_PROTECTOR_LEFT", "PART_PROTECTOR_RIGHT", "PART_PROTECTOR_REAR")
+PROTECTOR_NODES = {"PART_PROTECTOR_FRONT": 6, "PART_PROTECTOR_LEFT": 6, "PART_PROTECTOR_RIGHT": 6,
+                   "PART_PROTECTOR_REAR": 5}
+PROTECTOR_NODE = 0.2         # kg per section node
+PROTECTOR_K = 200000         # N/m on a section's beams and mounts (~370 Hz on its nodes, within OMEGA_DT)
+PROTECTOR_DAMP = 15          # Ns/m on them (light: their mounts add to the frame nodes' damping too)
+PROTECTOR_MOUNTS = 3         # frame nodes each section node is mounted on
+PROTECTOR_DEPTH = 0.3        # a section's nodes spread in 3D (part_nodes): flat sets were not drawn in game
+PROTECTOR_BREAK = 22000      # N on a section's mounts tears it off (30 kN: nothing came off in a crash; 15 kN: the
+                             # front came off and the kart went into the wall, the user)
+PROTECTOR_DEFORM = 4500      # N past which a section's tubes and mounts bend for good (6 kN never; 3 kN too soft)
+# the plastics sit behind the protector and BeamNG has no collision between a kart's own nodes, so a crash never
+# reached them (the user: no dent after a crash). Push-only beams (stock |SUPPORT, as the pigeon's seat limiters) from
+# each protector node to the plastic nodes near it: bent back, the tubes push the moulding in or off its mounts
+PUSH_REACH = 0.5             # m: plastic nodes within this of a protector node
+PUSH_PER_NODE = 2            # nearest plastic nodes each protector node pushes
+PUSH_K = 50000               # N/m once engaged
+PUSH_DAMP = 10
+PUSH_PRECOMP = 0.9           # engaged once the gap has closed by a tenth
+# and stops from each protector node to the frame nodes nearest it, push-only too: with its mounts bent, nothing held a
+# section and the front bars went back through the nose and the frame (the user). A section comes back STOP_PRECOMP of
+# its gap to the frame, pushing the plastics, then rests on the frame
+STOP_PER_NODE = 3
+STOP_K = 100000              # N/m once engaged (200 kN/m: omega*dt 2.0 on the light frame nodes)
+STOP_DAMP = 10                # (30 on the light frame nodes: c*dt/m 1.14)
+STOP_PRECOMP = 0.6
 # the rental's rear brake in BeamNG: 75 Nm a wheel (cars.py's 150 Nm on the one rear disc) is more than a
 # rear tyre holds once braking moves weight forwards (~70 Nm at 0.6 g), and the game's brake input goes from
 # nothing to full in a blink, so the solid rear axle locked under a second into every stop. Two thirds of it
 # stops at ~0.4 g with the rear tyres a third short of locking; a slide still needs a hard stab on low grip.
 BRAKE_SCALE = 0.67
-# air drag: cars.py's drag_area (Cd x frontal area, kart and driver), as AC's aero.ini has it. The kart had no
-# drag surfaces at all, only the tyres' own: at the governor the rev limiter cuts in and nothing held the speed,
-# so the 9hp ran on to ~90 km/h wherever the track fell away. One plate across the driver's chest and the frame
-# rails under the seat carries it (no collision, no lift), its coefficient set from its frontal area.
-# The chain's losses (cars.py chain_eff) sit on the differential as torqueLossCoef, less what its friction and
-# the axle shafts' already take (~4% of the rental's torque at the governor).
+# air drag: one plate across the driver's chest and the frame rails under the seat (no collision, no lift), its
+# coefficient set from its frontal area. With no drag surfaces at all the 9hp ran on to ~90 km/h wherever the
+# track fell away. The chain's losses sit on the differential as torqueLossCoef, less what its friction and the
+# axle shafts' already take (~4% of the rental's torque at the governor).
 DRIVELINE_FRICTION_SHARE = 0.04
+# BeamNG's tyres roll far harder than cars.py's rolling_crr: the kart's small, stiff tyres spinning fast lose energy
+# on every tread node that lands. The four tyres of the rental (N) against speed (m/s), from
+# tools/dev/bng_wheel_roll.py --drag: crr ~0.05 at 30 km/h, ~0.12 at 72 (cars.py: 0.025, 47 N). On cars.py's
+# CdA 1.0 and chains that held the 9hp to ~54 km/h and the 13hp to ~71 in game (2026-11-24), as this table says.
+# So the BeamNG build keeps each kart's top speed from the cars.py model (the one AC runs) instead of its losses:
+# the tyres take what they take, the air drag is one CdA for every kart (BNG_DRAG_SCALE, as large as the slowest
+# kart allows) and each engine's chain loss makes up the rest at its top speed.
+BNG_TYRE_DRAG = [(4.0, 43), (8.0, 90), (12.0, 148), (16.0, 201), (20.0, 228), (24.0, 252)]
+AIR_DENSITY = 1.2
+
+
+def _drive_force(car, v, r_tyre, eff):
+    """Thrust (N) at the rear tyres at v m/s on full throttle, past the governor, at chain efficiency eff."""
+    ratio = car["chain"][1] / car["chain"][0]
+    pts = governed_torque(car)
+    rpm = v / r_tyre * ratio * 30 / math.pi
+    return float(np.interp(rpm, [a for a, _ in pts], [b for _, b in pts])) * ratio * eff / r_tyre
+
+
+def model_top_speed(car, r_tyre):
+    """Top speed (m/s) on the flat in the cars.py model: its drag_area, chain_eff and rolling_crr."""
+    vs = np.arange(1.0, 40.0, 0.005)
+    left = [_drive_force(car, v, r_tyre, car["chain_eff"]) - 0.5 * AIR_DENSITY * car["drag_area"] * v * v
+            - car["rolling_crr"] * car["mass"] * 9.81 for v in vs]
+    return float(vs[np.nonzero(np.array(left) > 0)[0][-1]])
+
+
+def _bng_resist(v, drag_area):
+    return 0.5 * AIR_DENSITY * drag_area * v * v + float(np.interp(v, *zip(*BNG_TYRE_DRAG)))
+
+
+def bng_drag_scale(r_tyre):
+    """The share of cars.py's drag_area the BeamNG karts carry, the same for all: as much as the kart with the least
+    thrust to spare at its top speed takes with no chain loss left, down to the next 0.01."""
+    def most(car):
+        v = model_top_speed(car, r_tyre)
+        spare = _drive_force(car, v, r_tyre, 1 - DRIVELINE_FRICTION_SHARE) - _bng_resist(v, 0.0)
+        return spare / (0.5 * AIR_DENSITY * car["drag_area"] * v * v)
+    return math.floor(min(most(c) for c in ACTIVE_CARS.values() if family(c["variant"]) == "rental") * 100) / 100
+
+
+def bng_chain_loss(car, r_tyre):
+    """torqueLossCoef that holds the kart at its cars.py top speed on BeamNG's tyres and the shared air drag."""
+    if family(car["variant"]) != "rental":
+        return round(max(0.0, 1 - car["chain_eff"] - DRIVELINE_FRICTION_SHARE), 3)
+    v = model_top_speed(car, r_tyre)
+    need = _bng_resist(v, car["drag_area"] * bng_drag_scale(r_tyre))
+    return round(max(0.0, 1 - need / _drive_force(car, v, r_tyre, 1.0) - DRIVELINE_FRICTION_SHARE), 3)
 STEER_STOP = 8.0     # degrees past full lock where the knuckle steering stops engage
 STEER_DAMP = 850     # Ns/m, steering damper per front wheel (see chassis_part)
 CAM_PITCH = 6        # degrees the driver camera looks down by default: the road ahead with the wheel's top in view
@@ -77,7 +154,8 @@ CAM_PITCH = 6        # degrees the driver camera looks down by default: the road
 OMEGA_DT = 1.7       # per-node stiffness budget at the 2 kHz step; the stock Bolide chassis runs 1.75-2.1
                      # by the same measure (tools/dev/bng_stability.py)
 K_MAX = 8001000      # N/m cap for frame beams
-PLASTIC_NODE = 0.4   # kg per bodywork node
+PLASTIC_MASS = 6.0   # kg of bodywork, spread over the parts' nodes (it was 15 nodes of 0.4 kg; more nodes took
+                     # it from the frame and left its lightest nodes too light for the 2 kHz step)
 KNUCKLE_EAR = 0.06   # m, the stub axle's kingpin ears outboard of the kingpin axis
 KNUCKLE_NODE = 0.75  # kg per kingpin ear node
 RACK_NODE = 0.4      # kg per steering rack end (column plate, rod end)
@@ -89,6 +167,9 @@ KNUCKLE_DAMP = 0.3   # knuckle beams' damping as a share of the frame's (~0.1 of
 # 0.65 kg nodes the kingpins and tie rods were the soft spot
 HEAVY_NODES = {"kt": 1.5, "kb": 1.5, "sc": 1.5, "n1": 1.0, "up": 0.5, "co": 0.5, "c2": 0.5}
 ENGINE_MOUNT = ("c4r", "c5r", "n2r", "n1r")   # frame nodes carrying the engine mass
+# the engine's mesh rides on the heavy right-hand rails and the truss over them only ("kart_engine"): on the whole
+# frame it took the protector ring's light nodes too, and bent with them in a side crash (the user)
+ENGINE_NODES = ("c4r", "c5r", "n2r", "sbr", "t2r", "t3r")
 PLASTIC_K = 12000    # N/m bodywork mounts: soft, so the plastics move on bumps while racing, as the real
                      # covers and pods do (at 40 kN/m they stood nearly still, ~100 Hz)
 PLASTIC_DAMP = 27    # Ns/m per mount beam, the same share of critical as before (50 at 40 kN/m): rubber
@@ -107,9 +188,41 @@ PEDAL_NODES = {"PEDAL_GAS": "pedal_gas", "PEDAL_BRAKE": "pedal_brake"}    # prop
 PLASTIC_PARTS = {"nose", "front_panel", "sidepod_L", "sidepod_R", "rear_bumper", "rear_cover",
                  "pod_top_L", "pod_top_R", "pod_inner_L", "pod_inner_R",
                  "pod_louvres_L", "pod_louvres_R", "engine_cover_R", "engine_cover_louvres"}
-# the damage groups (kart_model.DAMAGE_GROUPS) are meshes of their own, each a flexbody on the plastic bodywork's nodes
-# or the frame's; a damage model can later give each its own nodes and break groups
+# the damage groups (kart_model.DAMAGE_GROUPS) are meshes of their own. The plastic ones (PLASTIC_GROUPS) each ride on
+# nodes of their own, taken from the part's mesh (part_nodes), hung on the frame by soft mounts that break together
+# (one breakGroup per part): a knock dents a part (its own beams bend for good) and a crash tears it off. The others
+# (seat, engine, the protector's sections) ride on the frame's nodes
 PLASTIC_GROUPS = {"PART_NOSE", "PART_FRONT_PANEL", "PART_POD_L", "PART_POD_R", "PART_REAR_COVER"}
+PART_NODES = {"PART_NOSE": 6, "PART_FRONT_PANEL": 4, "PART_POD_L": 6, "PART_POD_R": 6, "PART_REAR_COVER": 5}
+PART_MOUNTS = 3          # frame nodes each part node hangs on
+MOUNTS_PER_NODE = 3      # part mounts a frame node may hold per kg of its mass (at least 3): with a flat 3 the left
+                         # pod took the left rear's heavy nodes and the rear cover's left corner hung on the front
+                         # of the frame, a metre away, and shook (the user)
+MOUNT_MIN_MASS = 0.8     # kg: lighter frame nodes (the bumper ends, the axle middle) carry no part mounts
+PART_K = 50000           # N/m between a part's own nodes: the moulding's stiffness (~0.4 kg nodes, within OMEGA_DT)
+PART_DAMP = 30           # Ns/m on them
+PART_DEFORM = 1500       # N past which a part's own beams bend for good: a dented nose or pod
+# the nose (its wings too), the front panel and the rear cover softer than the pods, in stiffness and dent (the user)
+PART_SOFT = {"nose": 0.8}     # (0.6, pushed by the protector: crumpled; the front panel and rear cover at 0.8: rubbery, the user)
+# and on softer mounts (damping scaled to keep its share of critical), to shake on bumps as they did at ~18-23 Hz
+# before their nodes went out to the surface (~29-33 Hz there: they stopped moving, the user)
+MOUNT_SOFT = {"nose": 0.4, "front_panel": 0.7, "rear_cover": 0.7}     # (0.4 and 0.45 on those two: rubbery, the user)
+# parts across the middle get nodes in mirrored pairs (farthest-point sampling on one half): sampled whole, the rear
+# cover's left and right corners sat in different places and shook differently (the user)
+MIRRORED = {"PART_NOSE", "PART_FRONT_PANEL", "PART_REAR_COVER"}
+# the nose is bolted on in the middle and its wings hang free, flexing on bumps (the user: they didn't). Its nodes
+# this far out are the wings': on soft beams to the nose's middle and soft mounts to the frame (the nose's middle
+# nodes are nearly in one plane: on those alone a wing flapped at 0.6 Hz), that bend for good in a knock (WING_DEFORM)
+WING_X = 0.40                # m off the middle
+WING_K = 5000                # N/m per beam to the nose's middle and per mount (~14 Hz flex; 1200: 7 Hz, rubbery, the user)
+WING_DAMP = 6                # Ns/m (~0.08 of critical)
+WING_DEFORM = 150            # N (~3 cm of flex; 25 N: bent like rubber in a crash, the user)
+PART_MOUNT_BREAK = 2000  # N on any of a part's mounts tears the whole part off (12 cm stretch on PLASTIC_K)
+# BeamNG has no distance LODs for vehicles ("We don't use LODs for vehicles", its modelling docs), so a lighter copy of
+# every flexbody and prop is a part of its own: the "Model detail" slot, full or light, for AI grids. The light meshes
+# are AC's LOD B (pieces under 2.5 cm left out, the rest cut to about a quarter), in their own DAE
+LIGHT = "_light"
+LIGHT_LOD = AC_LODS[1][3]
 
 
 def bng(p):
@@ -129,7 +242,8 @@ def mesh_sets(variant, nodes, baked):
         node = b.node
         if node == "BODY":
             base = b.name.rsplit("_", 1)[0] if b.name.rsplit("_", 1)[-1].isdigit() else b.name   # "<part>_<material>"
-            key = pre + ("plastic" if b.name in PLASTIC_PARTS or base in PLASTIC_PARTS else "body")
+            key = pre + ("plastic" if b.name in PLASTIC_PARTS or base in PLASTIC_PARTS
+                         else "struts" if base.startswith("frame_protector_strut") else "body")
         elif node == "STEER_HR":
             key = pre + "steeringwheel"
         elif node in PEDAL_NODES:
@@ -238,7 +352,76 @@ def materials_json(variants):
 
 
 # ----------------------------------------------------------------- jbeam
-def chassis_part(variant, car, hp, nodes, mesh_keys):
+def part_nodes(pts, n, depth=0.0, pull=0.15, mirror=False):
+    """n places spread over a part's mesh (kart frame): farthest-point sampling from the vertex farthest from the
+    middle, each pulled `pull` of the way towards the part's middle, off the sharpest corner."""
+    pts = np.unique(np.round(np.asarray(pts, float), 3), axis=0)
+    mid = pts.mean(axis=0)
+    if mirror:                                 # sampled on one half, then mirrored (nodes near the middle kept on it)
+        mid[0] = 0.0
+        half = pts[pts[:, 0] >= 0]
+        for k in range(1, n + 1):
+            q = part_nodes(half, k, pull=0.0)
+            if sum(1 if abs(v[0]) < 0.06 else 2 for v in q) >= n:
+                break
+        out = []
+        for v in q:
+            v = np.array(v) + pull * (mid - np.array(v))
+            if abs(v[0]) < 0.06:
+                out.append((0.0, float(v[1]), float(v[2])))
+            else:
+                out += [tuple(float(c) for c in v), (float(-v[0]), float(v[1]), float(v[2]))]
+        # nearly flat (the front panel's mirrored four: BeamNG left it undrawn, "VY node not found"): one more node on
+        # the middle line, at the part's vertex farthest off the set's plane
+        a = np.array(out)
+        _, sv, vt = np.linalg.svd(a - a.mean(axis=0))
+        if sv[2] < 0.15 * sv[0]:
+            mids = pts[np.abs(pts[:, 0]) < 0.06]
+            v = mids[int(np.argmax(np.abs((mids - a.mean(axis=0)) @ vt[2])))]
+            v = v + pull * (mid - v)
+            out.append((0.0, float(v[1]), float(v[2])))
+        return out
+    chosen = [int(np.argmax(np.linalg.norm(pts - mid, axis=1)))]
+    d = np.linalg.norm(pts - pts[chosen[0]], axis=1)
+    while len(chosen) < n:
+        chosen.append(int(np.argmax(d)))
+        d = np.minimum(d, np.linalg.norm(pts - pts[chosen[-1]], axis=1))
+    out = [pts[i] + pull * (mid - pts[i]) for i in chosen]
+    # BeamNG maps a flexbody only onto nodes spread in 3D ("FLEXBODY ERROR ... VY node not found": the protector's
+    # sides and rear, their tubes in one upright plane, were not drawn). With a depth asked for, one more node off the
+    # set's plane, towards the kart's middle, far enough that its thinnest spread is `depth` of its widest
+    for _ in range(2 if depth else 0):         # (a set nearly in a line, the rear's, takes two)
+        mean = np.mean(out, axis=0)
+        _, sv, vt = np.linalg.svd(np.array(out) - mean)
+        if sv[2] >= depth * sv[0]:
+            break
+        # mostly upright: up (pointing down it went under the ground and the kart spawned on it, tipped 45 deg);
+        # mostly level: in towards the kart's middle
+        nrm = vt[2]
+        if abs(nrm[2]) > 0.5:
+            nrm = nrm if nrm[2] > 0 else -nrm
+        elif nrm[:2] @ -mean[:2] < 0:
+            nrm = -nrm
+        for off in np.arange(0.06, 0.40, 0.02):
+            q = np.array(out + [mean + off * nrm])
+            if np.linalg.svd(q - q.mean(axis=0), compute_uv=False)[2] >= depth * sv[0]:
+                break
+        out.append(mean + off * nrm)
+    return [tuple(float(v) for v in q) for q in out]
+
+
+def part_points(meshes, pre):
+    """Each plastic and protector damage group's mesh vertices, back in the kart's frame (mesh_sets puts them in
+    BeamNG's)."""
+    out = {}
+    for g in (*PLASTIC_GROUPS, *PROTECTOR_GROUPS):
+        subs = meshes.get(pre + g[5:].lower())
+        if subs:
+            out[g] = np.vstack([q[1] for q in subs]) @ B.T          # B is its own inverse
+    return out
+
+
+def chassis_part(variant, car, hp, nodes, mesh_keys, part_points):
     W = hp["wheels"]
     fx, rx = W["RF"]["center"][0], W["RR"]["center"][0]
     yF, yR = Y_F, Y_R       # layout coordinates: add() stretches them to the real wheelbase (kart_model.warp_y)
@@ -246,8 +429,7 @@ def chassis_part(variant, car, hp, nodes, mesh_keys):
     kp_x = W["RF"]["center"][0] - hp["kingpin_inboard"]
     protector = family(variant) == "rental"
     band = VARIANTS[variant]["protector"] == "band"            # v1: the band has no raised rear arches
-    pods = VARIANTS[variant].get("pods", True)
-    pre = "tskart_%s_" % variant
+    pre ="tskart_%s_" % variant
 
     N = []          # (id, kart pos, groups, weight, extra)
     # the layout below is the frame as drawn in kart_model: 1.04 m wheelbase, stretched to the real 1.12 m
@@ -300,12 +482,22 @@ def chassis_part(variant, car, hp, nodes, mesh_keys):
         # between the protector's two stacked tubes (measured layout); higher at the rear arches (v2); on the v1's
         # band, at its middle all round
         pf, pr, ps, psf, psp = PROTECTOR_FRONT, PROTECTOR_REAR, PROTECTOR_SIDE, PROTECTOR_SIDE_F, PROTECTOR_SIDE_P
-        if band:                                     # the v1's band pinches in between the wheels (kart_model.BAND_PLAN), on
-            psp = BAND_SIDE_P + 0.02                 # the right only ahead of the engine: between the two sides' lines
         zm = 0.105 if band else sum(PROTECTOR_Z) / 2       # between the v2's tubes (kart_model.PROTECTOR_Z)
-        for i, p in enumerate(((0.30, protector_front_y(0.30), zm), (0.58, protector_front_y(0.58), zm), (psf, 0.55, zm), (psp, 0.05, zm),
-                               (ps, -0.45, zm), ((ps - 0.045, pr + 0.04) if band else (0.60, pr + 0.035)) + (zm if band else 0.18,),
-                               (0.30, pr, zm if band else 0.18))):
+        if band:
+            # on the v1's band's own plan (kart_model.BAND_PLAN; on the right it runs out past the engine, so the
+            # side node sits between the two sides' lines): the same places round the kart as the v2's
+            left = np.array(BAND_PLAN)
+
+            def on_band(x, y):
+                return tuple(float(v) for v in left[int(np.argmin((left[:, 0] - x) ** 2 + (left[:, 1] - y) ** 2))])
+
+            pts = [on_band(0.30, pf), on_band(0.58, pf), on_band(1.0, 0.55), ((BAND_SIDE_P + BAND_ENGINE_X) / 2, 0.05),
+                   on_band(1.0, -0.45), on_band(0.62, pr + 0.04), on_band(0.30, pr)]
+            pts = [p + (zm,) for p in pts]
+        else:
+            pts = ((0.30, protector_front_y(0.30), zm), (0.58, protector_front_y(0.58), zm), (psf, 0.55, zm),
+                   (psp, 0.05, zm), (ps, -0.45, zm), (0.60, pr + 0.035, 0.18), (0.30, pr, 0.18))
+        for i, p in enumerate(pts):
             pair("p%d" % i, p)
     # raised truss: the frame nodes all lie close to one plane, so beams between them alone leave it free
     # to bend and twist out of that plane. A second layer of invisible nodes ~0.3 m up (not in the
@@ -317,26 +509,39 @@ def chassis_part(variant, car, hp, nodes, mesh_keys):
     # the engine is bolted to the right-hand rails: its mass goes on those frame nodes, no nodes of its own
     eng_mass = 31.0 if family(variant) == "rental" else 18.0
     frame_ids = [n[0] for n in N]
+    for nid, _, g, _, _ in N:
+        if nid in ENGINE_NODES:
+            g.append("kart_engine")
+        # the frame bar the protector's ring of nodes: what the protector's struts start from ("kart_strut_base")
+        if ("kart_chassis" in g or "kart_truss" in g) and not (nid[0] == "p" and nid[1:2].isdigit()):
+            g.append("kart_strut_base")
 
-    # ---- plastic bodywork: light nodes on soft mounts, the only thing that visibly shakes
-    plastic = []
-
-    def plas(nid, p):
-        add(nid, p, groups=("kart_plastic",), w=PLASTIC_NODE)
-        plastic.append(nid)
-
-    plas("pnc", (0.0, 0.96, 0.14))
-    for s_, x in (("r", 1), ("l", -1)):
-        plas("pnm" + s_, (x * 0.24, 0.92, 0.17))
-        plas("pnw" + s_, (x * 0.52, 0.80, 0.25))
-        # the pods' rounded fronts (kart_model.POD_R_TOP / POD_L_TOP), the same on both sides (none on the v1)
-        if pods:
-            plas("psf" + s_, (x * 0.62, 0.26, 0.15 if protector else 0.20))
-            plas("psm" + s_, (x * 0.63, 0.05, 0.24 if protector else 0.30))
-            plas("psr" + s_, (x * 0.60, -0.28, 0.40 if x > 0 else 0.34))
-        plas("prw" + s_, (x * 0.56, -0.62, 0.34))
-    plas("ppt", (0.0, 0.50, 0.50))
-    plas("prc", (0.0, -0.66 if protector else -0.79, 0.30 if protector else 0.22))
+    # ---- plastic bodywork: light nodes on soft mounts, the only thing that visibly shakes. Each part (PLASTIC_GROUPS)
+    # on nodes of its own, spread over its mesh (part_nodes), so it can dent and come off on its own
+    plastic, part_of, wing = [], {}, set()
+    # (the nodes are what hits a wall: pulled far in, the drawn surface went into the wall first, the user)
+    places = {g: part_nodes(part_points[g], PART_NODES[g], pull=0.05, mirror=g in MIRRORED)
+              for g in part_points if g in PLASTIC_GROUPS}
+    w_part = PLASTIC_MASS / sum(len(q) for q in places.values())
+    for group in sorted(places):
+        tag = group[5:].lower()                        # nose, front_panel, pod_l, ...
+        for i, q in enumerate(places[group]):
+            nid = "pp%s%d" % ("".join(w[0] for w in tag.split("_")), i)
+            add(nid, q, groups=("kart_plastic", "part_" + tag), w=w_part, world=True)
+            plastic.append(nid)
+            part_of[nid] = tag
+            if tag == "nose" and abs(q[0]) >= WING_X:
+                wing.add(nid)
+    # ---- the protector's sections, each on nodes of its own spread over its tubes (see PROTECTOR_GROUPS)
+    guard = []
+    for group in sorted(g for g in part_points if g in PROTECTOR_GROUPS):
+        tag = group[5:].lower()                        # protector_front, ...
+        for i, q in enumerate(part_nodes(part_points[group], PROTECTOR_NODES[group], depth=PROTECTOR_DEPTH,
+                                                pull=0.0)):
+            nid = "pk%s%d" % (tag.split("_")[1][:2], i)
+            add(nid, q, groups=("part_" + tag,), w=PROTECTOR_NODE, world=True)
+            guard.append(nid)
+            part_of[nid] = tag
 
     # ---- steering wheel prop frame (light, soft). Same layout as the game's own cars (pigeon + steer_01a):
     # idX straight back from the wheel centre, idY straight down; baseRotation then tilts the wheel.
@@ -552,14 +757,22 @@ def chassis_part(variant, car, hp, nodes, mesh_keys):
                 stops.append((n, b, round(prec, 4)))
                 if len(used) == 2:
                     break
-    soft = []
-    for pnode in plastic:                      # each plastic node hangs on its 4 nearest frame nodes
-        for d, b in sorted((np.linalg.norm(pos[pnode] - pos[b]), b) for b in frame_ids)[:4]:
+    soft, held = [], {}                        # each part node hangs on its PART_MOUNTS nearest frame nodes, none
+
+    def room(b):                               # holding over its share (the mounts' damping on a light frame node
+        return held.get(b, 0) < max(MOUNTS_PER_NODE, int(MOUNTS_PER_NODE * mass[b]))   # strained the 2 kHz step)
+
+    for pnode in plastic:
+        near = sorted((np.linalg.norm(pos[pnode] - pos[b]), b) for b in frame_ids)
+        near = [c for c in near if mass[c[1]] >= MOUNT_MIN_MASS]
+        pick = [c for c in near if room(c[1])][:PART_MOUNTS]
+        pick += [c for c in near if c not in pick][:PART_MOUNTS - len(pick)]     # (all near ones full: the nearest)
+        for d, b in pick:
             soft.append((pnode, b))
-    for pa in plastic:                         # and on its 2 nearest plastic neighbours
-        for d, b in sorted((np.linalg.norm(pos[pa] - pos[b]), b) for b in plastic if b != pa)[:2]:
-            soft.append(tuple(sorted((pa, b))))
-    soft = list(dict.fromkeys(soft))
+            held[b] = held.get(b, 0) + 1
+    shell = []                                 # and each part is braced in itself: all its nodes to each other
+    for i, pa in enumerate(plastic):
+        shell += [(pa, pb) for pb in plastic[i + 1:] if part_of[pb] == part_of[pa]]
     stw_pairs = [(n, b) for n in ("stw", "stwx", "stwy") for b in ("col", "scr", "scl", "c2r", "c2l", "up")]
     stw_pairs += [(n, b) for n in ("cam_ref", "cam_back", "cam_left") for b in ("c3r", "c3l", "c2r", "c2l", "up", "col")]
     stw_pairs += [("cam_ref", "cam_back"), ("cam_ref", "cam_left"), ("cam_back", "cam_left")]
@@ -594,7 +807,50 @@ def chassis_part(variant, car, hp, nodes, mesh_keys):
 
     beams = [row(a, b, k_of(a, b), {"dampCutoffHz": 500, "beamDeform": "FLT_MAX"}, KNUCKLE_DAMP) if (a, b) in knuckle_beams
              else row(a, b, k_of(a, b), {"beamDeform": deform(a, b)}) for a, b in sorted(stiff)]
-    plastic_beams = [[a, b, {"beamSpring": PLASTIC_K, "beamDamp": PLASTIC_DAMP}] for a, b in soft]
+    plastic_beams = [[a, b, {"beamSpring": WING_K, "beamDamp": WING_DAMP, "beamDeform": WING_DEFORM,
+                             "beamStrength": PART_MOUNT_BREAK, "breakGroup": "part_" + part_of[a]} if a in wing else
+                      {"beamSpring": round(PLASTIC_K * MOUNT_SOFT.get(part_of[a], 1.0)),
+                       "beamDamp": round(PLASTIC_DAMP * math.sqrt(MOUNT_SOFT.get(part_of[a], 1.0)), 1),
+                       "beamDeform": PART_MOUNT_BREAK * 0.6,
+                       "beamStrength": PART_MOUNT_BREAK, "breakGroup": "part_" + part_of[a]}] for a, b in soft]
+    def flap(a, b):                            # a wing to the nose's middle, or across to the other wing
+        return (a in wing) != (b in wing) or (a in wing and b in wing and pos[a][0] * pos[b][0] < 0)
+
+    plastic_beams += [[a, b, {"beamSpring": WING_K, "beamDamp": WING_DAMP, "beamDeform": WING_DEFORM,
+                              "beamStrength": "FLT_MAX"} if flap(a, b) else
+                       {"beamSpring": round(PART_K * PART_SOFT.get(part_of[a], 1.0)), "beamDamp": PART_DAMP,
+                        "beamDeform": round(PART_DEFORM * PART_SOFT.get(part_of[a], 1.0)), "beamStrength": "FLT_MAX"}]
+                      for a, b in shell]
+    guard_beams = []                           # the protector's sections: braced in themselves, mounted on the frame
+    for i, a in enumerate(guard):
+        guard_beams += [[a, b, {"beamSpring": PROTECTOR_K, "beamDamp": PROTECTOR_DAMP, "beamDeform": PROTECTOR_DEFORM,
+                                "beamStrength": "FLT_MAX"}] for b in guard[i + 1:] if part_of[b] == part_of[a]]
+        near = [c for c in sorted((np.linalg.norm(pos[a] - pos[b]), b) for b in struct) if mass[c[1]] >= MOUNT_MIN_MASS]
+        pick = [c for c in near if room(c[1])][:PROTECTOR_MOUNTS]   # (as the plastics')
+        pick += [c for c in near if c not in pick][:PROTECTOR_MOUNTS - len(pick)]
+        # and on the nearest node of the raised truss: the tubes and the frame round them are nearly level, so on those
+        # alone a section node was held up and down only at ~17 Hz
+        pick += sorted((np.linalg.norm(pos[a] - pos[t]), t) for t in truss)[:1]
+        for d, b in pick:
+            held[b] = held.get(b, 0) + 1
+            guard_beams.append([a, b, {"beamSpring": PROTECTOR_K, "beamDamp": PROTECTOR_DAMP,
+                                       "beamDeform": PROTECTOR_DEFORM, "beamStrength": PROTECTOR_BREAK,
+                                       "breakGroup": "part_" + part_of[a]}])
+    push = set()                               # the protector onto the plastics behind it (PUSH_*)
+    for a in guard:
+        near = sorted((np.linalg.norm(pos[a] - pos[b]), b) for b in plastic)
+        push.update((a, b) for d, b in near[:PUSH_PER_NODE] if d <= PUSH_REACH)
+    push_beams = [{"beamPrecompression": PUSH_PRECOMP, "beamType": "|SUPPORT", "beamLongBound": 4}]
+    push_beams += [[a, b, {"beamSpring": PUSH_K, "beamDamp": PUSH_DAMP, "beamDeform": "FLT_MAX",
+                           "beamStrength": "FLT_MAX"}] for a, b in sorted(push)]
+    stop = set()
+    for a in guard:
+        stop.update((a, b) for d, b in sorted((np.linalg.norm(pos[a] - pos[b]), b) for b in struct)[:STOP_PER_NODE])
+    push_beams += [{"beamPrecompression": STOP_PRECOMP}]
+    push_beams += [[a, b, {"beamSpring": STOP_K, "beamDamp": STOP_DAMP, "beamDeform": "FLT_MAX",
+                           "beamStrength": "FLT_MAX"}] for a, b in sorted(stop)]
+    push_beams += [{"beamPrecompression": 1, "beamType": "|NORMAL", "beamLongBound": 1.0}]
+    print("  %s protector pushes: %d onto the plastics, %d stops on the frame" % (variant, len(push), len(stop)))
     stw_beams = [[a, b, {"beamSpring": MOUNT_K, "beamDamp": MOUNT_DAMP}] for a, b in stw_pairs]
     driver_beams = [[t, b, {"beamSpring": DRIVER_BODY_K, "beamDamp": DRIVER_BODY_DAMP}] for t in torso
                     for b in ("sbr", "sbl", "c3r", "c3l", "c4r", "c4l", "t1r", "t1l", "t2r", "t2l")]
@@ -695,7 +951,13 @@ def chassis_part(variant, car, hp, nodes, mesh_keys):
     flex = [["mesh", "[group]:", "nonFlexMaterials"],
             *[[k, ["kart_chassis"]] for k in (pre + "body",) if k in mesh_keys],
             *[[k, ["kart_plastic"]] for k in (pre + "plastic",) if k in mesh_keys],
-            *[[pre + n[5:].lower(), ["kart_plastic" if n in PLASTIC_GROUPS else "kart_chassis"]]
+            # the protector's struts run from the frame to the protector's bushes: each end rides on what it is bolted
+            # to (drawn with the frame, the ring of protector nodes included, they came apart from the bushes when the
+            # protector was knocked in, the user)
+            *[[k, ["kart_strut_base", *("part_" + g[5:].lower() for g in PROTECTOR_GROUPS)]]
+              for k in (pre + "struts",) if k in mesh_keys],
+            *[[pre + n[5:].lower(), ["part_" + n[5:].lower() if n in part_points
+                                     else "kart_engine" if n == "PART_ENGINE" else "kart_chassis"]]
               for n in sorted(nodes) if n.startswith("PART_") and pre + n[5:].lower() in mesh_keys],
             # the column plate slides with the rack ends; the rack links' upper ends give its frame depth
             [pre + "steerplate", ["steeringrack"]]]
@@ -712,8 +974,9 @@ def chassis_part(variant, car, hp, nodes, mesh_keys):
     def drag_plate():
         tris = [("drvl", "drvr", "c4r"), ("drvl", "c4r", "c4l")]
         frontal = sum(abs(np.cross(pos[b] - pos[a], pos[c] - pos[a])[1]) / 2 for a, b, c in tris)
-        coef = round(100 * car["drag_area"] / frontal, 1)
-        print("  %s drag plate: %.2f m2 frontal, dragCoef %.0f%% (Cd x A %.2f m2)" % (variant, frontal, coef, car["drag_area"]))
+        cda = car["drag_area"] * (bng_drag_scale(rr) if protector else 1.0)
+        coef = round(100 * cda / frontal, 1)
+        print("  %s drag plate: %.2f m2 frontal, dragCoef %.0f%% (Cd x A %.2f m2)" % (variant, frontal, coef, cda))
         return [["id1:", "id2:", "id3:"], {"triangleType": "NONCOLLIDABLE", "dragCoef": coef, "liftCoef": 0},
                 *[list(t) for t in tris], {"dragCoef": 100, "liftCoef": 100, "triangleType": "NORMAL"}]
 
@@ -742,7 +1005,7 @@ def chassis_part(variant, car, hp, nodes, mesh_keys):
                   {"beamDeform": "FLT_MAX", "beamStrength": "FLT_MAX"},
                   *beams,
                   {"beamDeform": 20000, "beamStrength": "FLT_MAX"},
-                  *plastic_beams, *stw_beams, *damper_beams,
+                  *plastic_beams, *guard_beams, *push_beams, *stw_beams, *damper_beams,
                   {"beamDeform": "FLT_MAX", "beamStrength": "FLT_MAX"}, *stop_beams, *driver_beams,
                   {"beamDeform": "FLT_MAX", "beamStrength": "FLT_MAX"}],
         "hydros": hydros,
@@ -770,7 +1033,7 @@ def chassis_part(variant, car, hp, nodes, mesh_keys):
     return part
 
 
-def engine_part(car_id, car, variant):
+def engine_part(car_id, car, variant, r_tyre):
     ratio = car["chain"][1] / car["chain"][0]
     two_stroke = variant == "racing"
     friction, dyn_friction = (1.2, 0.0004) if not two_stroke else (0.8, 0.00012)
@@ -779,7 +1042,8 @@ def engine_part(car_id, car, variant):
     # governor closes the throttle as in the AC build (cars.governed_torque); maxRPM only backs it up.
     tq = [["rpm", "torque"]] + [[int(r), round(t + friction + dyn_friction * r * math.pi / 30, 2) if t > 0 else 0]
                                 for r, t in governed_torque(car)]
-    chain_loss = round(max(0.0, 1 - car["chain_eff"] - DRIVELINE_FRICTION_SHARE), 3)
+    chain_loss = bng_chain_loss(car, r_tyre)
+    print("  %s: top %.1f km/h, chain loss %.1f%%" % (car_id, model_top_speed(car, r_tyre) * 3.6, chain_loss * 100))
     sample = "I3_2" if not two_stroke else "I3_3"
     clutch = {"engageRPMStart": car["clutch_engage"][0], "engageRPMEnd": car["clutch_engage"][1],
               "additionalEngineInertia": 0.005}
@@ -886,6 +1150,29 @@ return M
 
 
 # ----------------------------------------------------------------- export
+def detail_parts(variant, chassis, light_keys):
+    """The "Model detail" slot: the chassis' flexbodies and props as a full part and a light one (LIGHT)."""
+    flex, props = chassis.pop("flexbodies"), chassis.pop("props")
+    slot = "techspeed_detail_" + variant
+    chassis["slots2"].append([slot, [slot], [], slot + "_full", "Model detail", {"coreSlot": True}])
+
+    def lighter(rows, col):
+        out = [rows[0]]
+        for r in rows[1:]:
+            if isinstance(r, list):
+                if r[col] + LIGHT not in light_keys:     # (nothing of it left in the light bake)
+                    continue
+                r = r[:col] + [r[col] + LIGHT] + r[col + 1:]
+            out.append(r)
+        return out
+
+    name = "Techspeed %s" % variant.replace("_", " ").title().replace("V1", "v1")
+    return {slot + "_full": {"information": {"authors": "", "name": name + " full detail", "value": 0},
+                             "slotType": slot, "flexbodies": flex, "props": props},
+            slot + LIGHT: {"information": {"authors": "", "name": name + " light detail (for AI grids)", "value": 0},
+                           "slotType": slot, "flexbodies": lighter(flex, 0), "props": lighter(props, 1)}}
+
+
 def export(out_root):
     vdir = os.path.join(out_root, "vehicles", MODEL)
     if os.path.isdir(vdir):
@@ -913,24 +1200,32 @@ def export(out_root):
         # stock cars do with theirs, e.g. etk800_steer) its node sits where the wheel is: the game draws a
         # vehicle-DAE prop at its node position, carried by the ref frame. At the origin it was drawn under
         # the floor tray. Only the translation counts; the orientation comes from baseRotation.
-        place = {}
-        for k in meshes:
+        def place(k):
+            m4 = np.eye(4)
             if k.endswith("steeringwheel"):
-                m4 = np.eye(4)
                 m4[:3, 3] = r3(bng(hp["steer"][:3, 3]))
-                place[k] = m4
+                return m4
             for node, name in PEDAL_NODES.items():      # the pedals' props sit at their pivots
                 if k.endswith(name):
-                    m4 = np.eye(4)
                     m4[:3, 3] = r3(bng(bb.node_world(nodes, node)[:3, 3]))
-                    place[k] = m4
-        collada.write(os.path.join(vdir, "tskart_%s.dae" % variant), [(k, v, place.get(k)) for k, v in meshes.items()],
+                    return m4
+            return None
+
+        collada.write(os.path.join(vdir, "tskart_%s.dae" % variant), [(k, v, place(k)) for k, v in meshes.items()],
                       mats)
-        jb["techspeed_chassis_" + variant] = chassis_part(variant, car0, hp, nodes, set(meshes))
+        light = {k + LIGHT: v for k, v in mesh_sets(variant, nodes, bb.collect(LIGHT_LOD)[1]).items()}
+        collada.write(os.path.join(vdir, "tskart_%s%s.dae" % (variant, LIGHT)),
+                      [(k, v, place(k[:-len(LIGHT)])) for k, v in light.items()],
+                      sorted({s[0] for subs in light.values() for s in subs}))
+        tris = [sum(len(s[4]) for subs in m.values() for s in subs) for m in (meshes, light)]
+        print("  %s: %d triangles, light %d" % (variant, *tris))
+        chassis = chassis_part(variant, car0, hp, nodes, set(meshes), part_points(meshes, "tskart_%s_" % variant))
+        jb["techspeed_chassis_" + variant] = chassis
+        jb.update(detail_parts(variant, chassis, set(light)))
         for cid in car_ids:
             eng_key = cid.split("_")[-1]
             ename = {"9hp": "gx270", "11hp": "gx340", "13hp": "gx390", "125": "125"}[eng_key]
-            jb["techspeed_engine_" + ename] = engine_part(cid, CARS[cid], variant)
+            jb["techspeed_engine_" + ename] = engine_part(cid, CARS[cid], variant, hp["wheels"]["RR"]["radius"])
         tdir = os.path.join(ROOT, "source", variant, "textures")
         for skin in skins_for(variant):
             shutil.copytree(os.path.join(skins_dir(variant), skin), os.path.join(vdir, variant, "skins", skin),
@@ -959,13 +1254,21 @@ def export(out_root):
         parts = {"techspeed_chassis": "techspeed_chassis_" + car["variant"],
                  "techspeed_engine_" + family(car["variant"]): "techspeed_engine_" + eng,
                  "paint_design": "techspeed_livery_1"}
-        json.dump({"format": 2, "model": MODEL, "parts": parts}, open(os.path.join(vdir, pc + ".pc"), "w"), indent=2)
         peak_kw = max(t * r * 2 * math.pi / 60 for r, t in car["torque"]) / 1000
-        json.dump({"Configuration": car["name"].replace("Techspeed ", ""), "Description": "%s, %s, %d kg with driver." %
-                   (car["engine"], car["bhp"], car["mass"]), "Config Type": "Factory", "Drivetrain": "RWD",
-                   "Transmission": "Direct drive", "Fuel Type": "Gasoline", "Induction Type": "NA", "Propulsion": "ICE",
-                   "Power": round(peak_kw * 1.341, 1), "Weight": car["mass"], "Value": 6000 if family(car["variant"]) == "rental" else 9000,
-                   "Population": 0}, open(os.path.join(vdir, "info_%s.json" % pc), "w"), indent=2)
+        slot = "techspeed_detail_" + car["variant"]
+        # each car twice: full detail, and light (the same kart with the light meshes, for AI grids)
+        for suffix, detail, label, desc in (("", "_full", "", ""),
+                                            (LIGHT, LIGHT, " (light)", " Light model, for AI grids.")):
+            pcs = dict(parts, **{slot: slot + detail})
+            json.dump({"format": 2, "model": MODEL, "parts": pcs}, open(os.path.join(vdir, pc + suffix + ".pc"), "w"),
+                      indent=2)
+            json.dump({"Configuration": car["name"].replace("Techspeed ", "") + label,
+                       "Description": "%s, %s, %d kg with driver.%s" % (car["engine"], car["bhp"], car["mass"], desc),
+                       "Config Type": "Factory", "Drivetrain": "RWD",
+                       "Transmission": "Direct drive", "Fuel Type": "Gasoline", "Induction Type": "NA",
+                       "Propulsion": "ICE", "Power": round(peak_kw * 1.341, 1), "Weight": car["mass"],
+                       "Value": 6000 if family(car["variant"]) == "rental" else 9000,
+                       "Population": 0}, open(os.path.join(vdir, "info_%s%s.json" % (pc, suffix)), "w"), indent=2)
     json.dump({"Name": "Techspeed Kart", "Brand": "Techspeed", "Author": "", "Country": "Brazil", "Body Style": "Kart",
                "Type": "Car", "Description": "Techspeed rental kart, built from photos of the real kart.",
                "default_pc": "rental_13hp", "Years": {"min": 2015, "max": 2026},

@@ -554,8 +554,43 @@ def color_png(rgb, alpha=1.0):
     return b.getvalue()
 
 
+def png_bytes(arr):
+    b = io.BytesIO()
+    Image.fromarray(np.clip(arr, 0, 255).astype(np.uint8)).save(b, "PNG")
+    return b.getvalue()
+
+
+def tyre_colour(path, rough_path):
+    """The tyre's colour textures for AC's tyre shader, still and spinning (smeared round the tyre), as PNG bytes.
+    Their alpha is the shine (1 - roughness), as in the game's own tyres."""
+    im = Image.open(path).convert("RGB")
+    rough = Image.open(rough_path).convert("L").resize(im.size, Image.BOX)
+    a = np.dstack([np.asarray(im, float), 255.0 - np.asarray(rough, float)])
+    spun = np.repeat(a.mean(1, keepdims=True), 256, 1)            # u runs once round the tyre: one mean per row
+    return png_bytes(a), png_bytes(spun)
+
+
+def tyre_spun_normal(path):
+    n = np.asarray(Image.open(path).convert("RGB"), float).mean(1, keepdims=True) / 127.5 - 1
+    n /= np.linalg.norm(n, axis=2, keepdims=True)
+    return png_bytes(np.repeat((n + 1) * 127.5, 256, 1))
+
+
+def tyre_dirt():
+    """Dust over the rubber (alpha its cover; AC and CSP fade it in off the track): blotchy, tiling both ways."""
+    rng, n = np.random.default_rng(5), 512
+    f = np.fft.fftfreq(n)
+    k = np.hypot(*np.meshgrid(f, f))
+    k[0, 0] = 1
+    noise = np.fft.ifft2(np.fft.fft2(rng.normal(0, 1, (n, n))) / k ** 0.8).real
+    noise /= noise.std()
+    rgb = np.array([80.0, 74.0, 62.0]) + noise[..., None] * 8
+    return png_bytes(np.dstack([rgb, np.clip(105 + noise * 40, 0, 235)]))
+
+
 def ac_material(name, tex_name, maps=None):
-    """maps: (normal, txMaps, detail) texture names for a material with surface maps (textures._surface_maps)."""
+    """maps: (normal, txMaps, detail) texture names for a material with surface maps (textures._surface_maps); for the
+    tyres (ac_tyre) (normal, dirt, spinning colour, spinning normal)."""
     spec = MATERIALS.get(name, dict(color=(0.5, 0.5, 0.5), metal=0.0, rough=0.5))
     metal, rough = spec["metal"], spec["rough"]
     zero2, zero3, zero4 = (0.0, 0.0), (0.0, 0.0, 0.0), (0.0, 0.0, 0.0, 0.0)
@@ -573,13 +608,24 @@ def ac_material(name, tex_name, maps=None):
         # clear-coat for paint/plastic
         props += [("fresnelC", 0.02 + 0.25 * metal * shiny ** 2 + 0.35 * metal * shiny ** 4), ("fresnelEXP", 4.0),
                   ("fresnelMaxLevel", 0.06 + 0.45 * metal * shiny ** 2 + 0.45 * metal * shiny ** 4), ("isAdditive", 0.0)]
+    if spec.get("ac_tyre"):
+        # AC's tyre shader. Custom Shaders Patch finds a wheel's tyre by it: as ksPerPixelMultiMap it logged "No tyre
+        # meshes found: WHEEL_xx" and its rain tyres, dirt and wear never showed (the user: dry rubber in the wet)
+        spec_lvl, spec_exp, fresnel_max = spec["ac_shine"]
+        props = [("ksAmbient", 0.45), ("ksDiffuse", 0.55), ("ksSpecular", spec_lvl), ("ksSpecularEXP", spec_exp),
+                 ("ksEmissive", 0.0), ("ksAlphaRef", 0.0), ("blurLevel", 0.0), ("dirtyLevel", 0.0), ("fresnelC", 0.0),
+                 ("fresnelEXP", 3.0), ("isAdditive", 0.0), ("fresnelMaxLevel", fresnel_max)]
+        return kn5.Material(name, "ksTyres", 0, False, 0, [(n, float(v), zero2, zero3, zero4) for n, v in props],
+                            [("txDiffuse", 0, tex_name), ("txNormal", 1, maps[0]), ("txDirty", 2, maps[1]),
+                             ("txBlur", 3, maps[2]), ("txNormalBlur", 4, maps[3])])
     if maps:
         # per-pixel shine (the steering wheel's grips: each tow of the carbon its own, the rubber's dimples matte; the
         # user): AC's multi-map shader, txMaps' red the specular, green the gloss, blue the reflection, over a normal map
         shader = "ksPerPixelMultiMap"
-        props = [("ksAmbient", 0.45), ("ksDiffuse", 0.55), ("ksSpecular", 0.55), ("ksSpecularEXP", 70.0),
+        spec_lvl, spec_exp, fresnel_max = spec.get("ac_shine", (0.55, 70.0, 0.18))
+        props = [("ksAmbient", 0.45), ("ksDiffuse", 0.55), ("ksSpecular", spec_lvl), ("ksSpecularEXP", spec_exp),
                  ("ksEmissive", 0.0), ("ksAlphaRef", 0.0), ("fresnelC", 0.03), ("fresnelEXP", 4.0),
-                 ("fresnelMaxLevel", 0.18), ("isAdditive", 0.0), ("useDetail", 0.0), ("detailUVMultiplier", 1.0),
+                 ("fresnelMaxLevel", fresnel_max), ("isAdditive", 0.0), ("useDetail", 0.0), ("detailUVMultiplier", 1.0),
                  ("shadowBiasMult", 0.0)]
         return kn5.Material(name, shader, 0, False, 0, [(n, float(v), zero2, zero3, zero4) for n, v in props],
                             [("txDiffuse", 0, tex_name), ("txNormal", 1, maps[0]), ("txMaps", 2, maps[1]),
@@ -666,6 +712,14 @@ def build_kn5(nodes, baked, y_cog, tex_dir, root_name):
         (ac_nodes[parents[name]].children if name in parents else root.children).append(n)
     def maps_for(mat):
         spec = MATERIALS.get(mat, {})
+        if spec.get("ac_tyre"):
+            path = lambda key: os.path.join(tex_dir, spec[key])                    # noqa: E731
+            nrm = spec["normal_map"]
+            textures[spec["texture"]], textures["tyre_blur.png"] = tyre_colour(path("texture"), path("rough_map"))
+            textures[nrm] = open(path("normal_map"), "rb").read()
+            textures["tyre_nrm_blur.png"] = tyre_spun_normal(path("normal_map"))
+            textures["tyre_dirt.png"] = tyre_dirt()
+            return [nrm, "tyre_dirt.png", "tyre_blur.png", "tyre_nrm_blur.png"]
         if not spec.get("ac_maps"):
             return None
         out = []
@@ -793,8 +847,13 @@ def data_files(car_id, car, hp):
     # the ground collider: a thin box just under the floor plate and the frame rails (5 cm off the ground; the box's
     # bottom 0.5 cm under them), so the chassis scrapes the track instead of sinking through it when a crash loads it
     # past the tyres (there was none: in some crashes into the tyre walls the kart dropped through the track)
+    # and one over the top (the steering wheel's height, the kart's highest point): upside down the kart sank through the
+    # track, nothing on top touching the ground (the user)
+    top = float(hp["bbox"][1][2])
     files["colliders.ini"] = ini([("COLLIDER_0", [("CENTRE", fmt(ac((0.0, 0.115, 0.065)))),
-                                                 ("SIZE", fmt((0.84, 0.04, 1.51))), ("GROUND_ENABLE", 1)])])
+                                                 ("SIZE", fmt((0.84, 0.04, 1.51))), ("GROUND_ENABLE", 1)]),
+                                  ("COLLIDER_1", [("CENTRE", fmt(ac((0.0, -0.05, top - 0.02)))),
+                                                 ("SIZE", fmt((0.80, 0.04, 1.10))), ("GROUND_ENABLE", 1)])])
     files["car.ini"] = ini([
         # CSP extended physics: only then does CSP run the car physics script (data/script.lua: one gear, the
         # centrifugal clutch and its heat). With VERSION=1 the script was never loaded (custom_shaders_patch.log).
@@ -1154,7 +1213,8 @@ def csp_pedals(out, knh_path):
     open(os.path.join(ext, "ext_config.ini"), "w", newline="\r\n").write(
         "[SCRIPT_0]\n; pedals and the driver's feet follow the throttle and brake\nSCRIPT = pedals.lua\n\n"
         "[AUDIO_VOLUME]\n; open kart: the cockpit plays the exterior events (sfx/GUIDs.txt), the engine a little louder\n"
-        "; there, the driver sitting right beside it\nENGINE_INT = %.2f\n" % ONBOARD_ENGINE_VOLUME + DEFORMING)
+        "; there, the driver sitting right beside it\nENGINE_INT = %.2f\n" % ONBOARD_ENGINE_VOLUME + DEFORMING
+        + "\n[TYRES_FX]\n; open kart: the tyres are in view from the seat\nVISIBLE_IN_INTERIOR_CAM = 1\n")
     v = lambda a:"vec3(%.5f, %.5f, %.5f)" % tuple(a)                     # noqa: E731
     open(os.path.join(ext, "pedals.lua"), "w", newline="\n").write("""-- Pedals and the driver's feet follow the throttle and brake.
 -- Original AC doesn't animate pedals or feet; this Custom Shaders Patch car script turns the pedal nodes (at
@@ -1282,7 +1342,10 @@ def export(car_id, out_root):
         os.makedirs(sd)
         shutil.copy(os.path.join(skins_src, skin, "body_livery.png"), sd)
         if os.path.exists(os.path.join(skins_src, skin, "tyre.png")):      # worn-tyre liveries
-            shutil.copy(os.path.join(skins_src, skin, "tyre.png"), sd)
+            still, spun = tyre_colour(os.path.join(skins_src, skin, "tyre.png"), os.path.join(tex_dir, "tyre_rough.png"))
+            for fn, data in (("tyre.png", still), ("tyre_blur.png", spun)):
+                with open(os.path.join(sd, fn), "wb") as f:
+                    f.write(data)
         num = skin.split("_")[0].lstrip("0") or "0"
         json.dump(dict(skinname=skin.replace("_", " ").title(), drivername="", country="Brazil",
                        team="Techspeed", number=int(num), priority=1), open(os.path.join(sd, "ui_skin.json"), "w"), indent=2)
