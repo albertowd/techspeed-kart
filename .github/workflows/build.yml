@@ -1,6 +1,5 @@
-# Builds the karts on every push (one livery per kart, as a local build) and keeps the archives as a workflow
-# artifact. Pushing a tag v<version> (matching the Version: line of overtake/OVERTAKE.md) builds the full fleet
-# instead (36 liveries per version, tools/build_all.py --release) and publishes the GitHub release with both
+# Builds only releases: pushing a tag v<version> on main (matching the Version: line of overtake/OVERTAKE.md) builds
+# the full fleet (36 liveries per version, tools/build_all.py --release) and publishes the GitHub release with both
 # archives attached.
 #
 # The AC karts use the sound banks of the GoKart 0.5c mod: its archive is in the repository (Git LFS) as
@@ -9,19 +8,16 @@ name: build
 
 on:
   push:
-    branches: ["**"]
     tags: ["v*"]
-  workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.ref_type != 'tag' }}
+  cancel-in-progress: false
 
 env:
-  RELEASE: ${{ github.ref_type == 'tag' }}
   PYTHONUNBUFFERED: "1"
   PYTHONIOENCODING: utf-8
 
@@ -36,6 +32,16 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Check the tag is on main
+        run: |
+          git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main
+          if ! git merge-base --is-ancestor HEAD origin/main; then
+            echo "::error title=Tag not on main::$GITHUB_REF_NAME is not on main; releases are made from main only"
+            exit 1
+          fi
 
       # Git LFS files come from the cache when they haven't changed, to spare the LFS bandwidth
       - name: List the Git LFS files
@@ -64,7 +70,6 @@ jobs:
           python -c "import bpy, numpy, PIL; print('Blender', bpy.app.version_string, '| numpy', numpy.__version__, '| Pillow', PIL.__version__)" 2>&1 | tee -a ci.log
 
       - name: Check the tag against the version in overtake/OVERTAKE.md
-        if: env.RELEASE == 'true'
         run: |
           ver=$(sed -n 's/^Version:[[:space:]]*\([^[:space:]]*\).*/\1/p' overtake/OVERTAKE.md | head -n 1)
           tag="${GITHUB_REF_NAME#v}"
@@ -99,9 +104,7 @@ jobs:
 
       - name: Build both games
         run: |
-          flags=""
-          if [ "$RELEASE" = "true" ]; then flags="--release"; fi
-          python tools/build_all.py $flags 2>&1 | tee -a ci.log
+          python tools/build_all.py --release 2>&1 | tee -a ci.log
           ls -l build/dist
 
       # the job log needs signing in to read, so the end of the output is also shown as an annotation
@@ -114,17 +117,7 @@ jobs:
           msg = "\n".join(tail).replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
           print("::error title=Build failed::" + msg)
 
-      - name: Keep the archives
-        if: env.RELEASE != 'true'
-        uses: actions/upload-artifact@v7
-        with:
-          name: techspeed-kart-${{ github.sha }}
-          path: build/dist/*
-          if-no-files-found: error
-          retention-days: 14
-
       - name: Publish the release
-        if: env.RELEASE == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

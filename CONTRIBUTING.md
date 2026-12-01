@@ -12,7 +12,7 @@ For what the mod is and how to install it, see the [README](README.md).
 | `references/` | Photos and videos of the real karts the model is made from, and the GoKart 0.5c mod archive (`GoKart_0.5c.7z`, whose sound banks the Assetto Corsa karts use; downloaded from [overtake.gg](https://www.overtake.gg/threads/gokart.138738/); replace it here when GoKart is updated there). |
 | `docs/` | The pictures in the README, which the overtake.gg page uses too. |
 | `overtake/` | The overtake.gg description; its `Version:` line is the mod's version. `CHANGELOG.md`, in the root folder, lists what changed in each version. |
-| `.github/workflows/` | The build on every push and the release build from a version tag. |
+| `.github/workflows/` | The release build, from a version tag on `main`. |
 
 The `.blend`, `.fbx`, `.kn5`, `.dds` and `.7z` files and the source textures are stored with Git LFS. Install
 [Git LFS](https://git-lfs.com) before cloning.
@@ -54,10 +54,9 @@ Nothing is copied into the games; the unpacked builds are in `build/ac` and `bui
 hand to try them (see the README).
 
 A local build carries one livery per kart (number 1 of each fleet), to keep it quick. `.github/workflows/build.yml`
-makes the same build on every push and keeps the two archives as the run's artifact for 14 days. The full fleets are
-built only for a release: set the new version in `overtake/OVERTAKE.md`, turn `[Unreleased]` in `CHANGELOG.md` into
-`## [<version>] - <date>` (with a new empty `[Unreleased]` above it and the compare links at the bottom), commit, and
-push a tag `v<version>`:
+runs only for a release, which carries the full fleets: set the new version in `overtake/OVERTAKE.md`, turn
+`[Unreleased]` in `CHANGELOG.md` into `## [<version>] - <date>` (with a new empty `[Unreleased]` above it and the
+compare links at the bottom), commit on `main`, and push it with a tag `v<version>`:
 
 ```
 git tag v0.1.1
@@ -66,8 +65,8 @@ git push origin main v0.1.1
 
 The workflow then builds with `--release` and publishes the GitHub release, titled with the version, with the
 version's `CHANGELOG.md` section as its notes and both archives attached (or adds them to the release if it already
-exists). It stops if the tag doesn't match the version in `overtake/OVERTAKE.md` or the changelog has no section for
-it, and it takes the AC sound banks from `references/GoKart_0.5c.7z` (`--release` stops without them rather than ship
+exists). It stops if the tag isn't on `main`, if it doesn't match the version in `overtake/OVERTAKE.md` or the
+changelog has no section for it, and it takes the AC sound banks from `references/GoKart_0.5c.7z` (`--release` stops without them rather than ship
 silent karts). If a build fails, the end of its output is shown as an annotation on the run's summary page.
 
 | Kart | AC folder | BeamNG config |
