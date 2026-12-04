@@ -23,6 +23,7 @@ import kn5  # noqa: E402
 from cars import ACTIVE_CARS, CARS, built_skins, governed_torque  # noqa: E402
 from textures import skins_dir  # noqa: E402
 import ac_driver  # noqa: E402
+import techspeed_brand  # noqa: E402
 from kart_model import ATLAS, family, DRIVER_EYE_BACK, DRIVER_EYE_X, DRIVER_EYE_Z, KINGPIN_AXIS, PEDAL_TRAVEL, PEDAL_X, PEDAL_Y, PEDAL_Z, SEAT_OFFSET_X, warp_y  # noqa: E402
 from materials import MATERIALS  # noqa: E402
 
@@ -563,7 +564,7 @@ def png_bytes(arr):
 def tyre_colour(path, rough_path):
     """The tyre's colour textures for AC's tyre shader, still and spinning (smeared round the tyre), as PNG bytes.
     Their alpha is the shine (1 - roughness), as in the game's own tyres."""
-    im = Image.open(path).convert("RGB")
+    im = path if isinstance(path, Image.Image) else Image.open(path).convert("RGB")
     rough = Image.open(rough_path).convert("L").resize(im.size, Image.BOX)
     a = np.dstack([np.asarray(im, float), 255.0 - np.asarray(rough, float)])
     spun = np.repeat(a.mean(1, keepdims=True), 256, 1)            # u runs once round the tyre: one mean per row
@@ -574,6 +575,33 @@ def tyre_spun_normal(path):
     n = np.asarray(Image.open(path).convert("RGB"), float).mean(1, keepdims=True) / 127.5 - 1
     n /= np.linalg.norm(n, axis=2, keepdims=True)
     return png_bytes(np.repeat((n + 1) * 127.5, 256, 1))
+
+
+TYRE_WEAR_KM = (0.5, 1.0, 1.5, 2.0)    # driven km at which each wear stage comes in (the last: fully used)
+
+
+def tyre_wear_stages(new_path, used_path, rough_path):
+    """The new tyre wearing in, as (still, spinning) PNG bytes per stage of TYRE_WEAR_KM: the red line and the mould's
+    skin scrub off in patches stretched round the tyre, the scuffed grey tread of the used tyre coming through, the
+    last stage the used tyre itself. Stage 0 first (the new tyre, to go back to after a tyre change)."""
+    new = np.asarray(Image.open(new_path).convert("RGB"), float)
+    used = np.asarray(Image.open(used_path).convert("RGB").resize(new.shape[1::-1], Image.LANCZOS), float)
+    h, w = new.shape[:2]
+    rng = np.random.default_rng(11)
+    fy, fx = np.meshgrid(np.fft.fftfreq(h), np.fft.fftfreq(w), indexing="ij")
+    k = np.hypot(fx * 6.0, fy)                  # long streaks along the tyre (u, round it), short across it
+    k[0, 0] = 1
+    noise = np.fft.ifft2(np.fft.fft2(rng.normal(0, 1, (h, w))) / k ** 1.1).real
+    rank = np.empty(noise.size)
+    rank[np.argsort(noise, axis=None)] = np.arange(noise.size) / noise.size   # evenly spread 0-1: covers w of it
+    rank = rank.reshape(h, w)
+    soft = 0.08
+    out = []
+    for wear in [0.0] + [(i + 1) / len(TYRE_WEAR_KM) for i in range(len(TYRE_WEAR_KM))]:
+        mask = np.clip((wear * (1 + soft) - rank) / soft, 0, 1)[..., None]
+        out.append(tyre_colour(Image.fromarray(np.clip(new * (1 - mask) + used * mask, 0, 255).astype(np.uint8)),
+                               rough_path))
+    return out
 
 
 def tyre_dirt():
@@ -1250,6 +1278,56 @@ end
 """ % (v(axes["R"]), v(axes["L"]), PEDAL_TRAVEL["gas"], PEDAL_TRAVEL["brake"]))
 
 
+def csp_tyre_wear(out, tex_dir, worn_skins):
+    """extension/tyres.lua + its textures (tyre_wear_N.png / tyre_wear_N_blur.png): a new tyre's red line and mould
+    skin wear off over the first laps (CSP). The worn-tyre liveries start worn and are left alone."""
+    paths = [os.path.join(tex_dir, fn) for fn in ("tyre.png", "tyre_used.png", "tyre_rough.png")]
+    if not all(os.path.exists(p) for p in paths):
+        return
+    ext = os.path.join(out, "extension")
+    for i, (still, spun) in enumerate(tyre_wear_stages(*paths)):
+        for fn, data in (("tyre_wear_%d.png" % i, still), ("tyre_wear_%d_blur.png" % i, spun)):
+            with open(os.path.join(ext, fn), "wb") as f:
+                f.write(data)
+    with open(os.path.join(ext, "ext_config.ini"), "a", newline="\r\n") as f:
+        f.write("\n[SCRIPT_1]\n; a new tyre's red line wears off over the first laps\nSCRIPT = tyres.lua\n")
+    open(os.path.join(ext, "tyres.lua"), "w", newline="\n").write("""-- A new tyre's red line and mould skin wear off over the first laps.
+-- AC's tyres keep the one texture all session (its wear only changes the grip), so this Custom Shaders Patch car
+-- script swaps the tyres' still and spinning textures (txDiffuse, txBlur) for the next stage of wear as the kart
+-- covers the distance: tyre_wear_N(_blur).png beside it, 0 the new tyre, the last the used one. A tyre change (the
+-- tyres' virtual km drop) starts them new again, as does a new session. The worn-tyre liveries are left alone.
+local stageKm = { %s }
+local wornSkins = { %s }
+local tyres = ac.findMeshes('material:tyre'):ensureUniqueMaterials()
+local worn = wornSkins[ac.getCarSkinID(car.index) or ''] or false
+local shown, startKm, lastKm, lastVirtualKm = 0, 0, 0, 0
+
+local function show(stage)
+  if stage == shown then return end
+  shown = stage
+  tyres:setMaterialTexture('txDiffuse', __dirname .. '/tyre_wear_' .. stage .. '.png')
+  tyres:setMaterialTexture('txBlur', __dirname .. '/tyre_wear_' .. stage .. '_blur.png')
+end
+
+function script.update(dt)
+  if worn then return end
+  local km, virtualKm = car.distanceDrivenSessionKm, car.wheels[0].tyreVirtualKM
+  if km < lastKm then startKm = 0 end                                    -- a new session
+  if virtualKm < lastVirtualKm - 0.01 then startKm = km end              -- new tyres
+  lastKm, lastVirtualKm = km, virtualKm
+  local stage = 0
+  for i = 1, #stageKm do
+    if km - startKm >= stageKm[i] then stage = i end
+  end
+  show(stage)
+  ac.debug('tyre meshes', tyres:size())
+  ac.debug('tyre km since new', km - startKm)
+  ac.debug('tyre wear stage', shown)
+end
+""" % (", ".join("%.2f" % k for k in TYRE_WEAR_KM),
+       ", ".join("['%s'] = true" % s for s in sorted(worn_skins))))
+
+
 def shadow_png(path, w, h, blur):
     img = Image.new("L", (128, 128), 255)
     d = ImageDraw.Draw(img)
@@ -1337,7 +1415,9 @@ def export(car_id, out_root):
 
     # skins
     skins_src = skins_dir(car["variant"])            # painted by tools/paint_skins.py (build/skins/<variant>)
-    for skin in built_skins(os.listdir(skins_src)):
+    skins = built_skins(os.listdir(skins_src))
+    csp_tyre_wear(out, tex_dir, [s for s in skins if os.path.exists(os.path.join(skins_src, s, "tyre.png"))])
+    for skin in skins:
         sd = os.path.join(out, "skins", skin)
         os.makedirs(sd)
         shutil.copy(os.path.join(skins_src, skin, "body_livery.png"), sd)
@@ -1374,11 +1454,8 @@ def export(car_id, out_root):
                               topspeed=car["top_kmh"] + "km/h", acceleration="-", pwratio="-"),
                    torqueCurve=tq, powerCurve=pw, country="Brazil", author="", version="1.0", year=2026),
               open(os.path.join(out, "ui", "ui_car.json"), "w"), indent=2)
-    badge = Image.new("RGBA", (128, 128), (0, 0, 0, 0))
-    d = ImageDraw.Draw(badge)
-    d.ellipse([4, 4, 124, 124], fill=(200, 16, 22, 255))
-    d.text((64, 64), "TS", fill=(255, 255, 255, 255), anchor="mm",
-           font=__import__("PIL.ImageFont", fromlist=["x"]).truetype(os.path.join(os.environ.get("WINDIR", "C:/Windows"), "Fonts", "ariblk.ttf"), 54))
+    # the brand's badge in AC's and Content Manager's car lists: Techspeed's red T (the site's favicon), see-through
+    badge = techspeed_brand.t_logo(128, margin=0.06)
     badge.save(os.path.join(out, "ui", "badge.png"))
     badge.save(os.path.join(out, "logo.png"))
     print("AC: wrote", out, "(sfx reused)" if has_sfx else "(no sfx)")

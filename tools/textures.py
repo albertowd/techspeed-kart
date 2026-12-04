@@ -10,12 +10,26 @@ import os
 import numpy as np
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
+import techspeed_brand as brand
 from kart_model import ATLAS, TYRE_V_RIM, TYRE_V_SHOULDER, TYRE_V_SIDEWALL, TYRE_V_TREAD
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 FONT_DIR = os.path.join(os.environ.get("WINDIR", "C:/Windows"), "Fonts")
 LOGO_FONT = os.path.join(FONT_DIR, "ariblk.ttf")
 TEXT_FONT = os.path.join(FONT_DIR, "arialbd.ttf")
+# Techspeed's own lettering (techspeed_brand.py): TECHSPEED in its wordmark's face, RACING EQUIPMENT in the lighter
+# one under it; (font, weight, stretch): drawn stretch times as wide unless a width is given
+TS_FONT = (brand.HEAVY, 900, brand.STRETCH)
+TS_SUB = (brand.HEAVY, 600, 1.15)
+
+
+def _truetype(font, px):
+    """A font file, or a (file, weight, stretch) face of a variable one, at px."""
+    if isinstance(font, tuple):
+        f = ImageFont.truetype(font[0], px)
+        f.set_variation_by_axes([font[1]])
+        return f
+    return ImageFont.truetype(font, px)
 NUM_FONT = os.path.join(FONT_DIR, "impact.ttf")
 
 SIZE = 2048
@@ -63,7 +77,7 @@ class Panel:
         """Draw text centred at (u, v), height in metres (along v); angle (deg) turns it anticlockwise as painted."""
         su, sv = self.scale()
         h_px = max(8, int(height_m * sv))
-        f = ImageFont.truetype(font, h_px)
+        f = _truetype(font, h_px)
         l, t, r, b = f.getbbox(s)
         w, h = r - l, b - t
         pad = int(h * 0.4) + 4
@@ -76,7 +90,8 @@ class Panel:
             layer = layer.transform(layer.size, Image.AFFINE, (1, shear, -shear * layer.size[1] * 0.5, 0, 1, 0),
                                     resample=Image.BICUBIC)
         # stretch u so that the text has the requested width (or keeps aspect in metres)
-        target_w = int((width_m * su) if width_m else layer.size[0] * su / sv)
+        stretch = font[2] if isinstance(font, tuple) else 1.0
+        target_w = int((width_m * su) if width_m else layer.size[0] * su / sv * stretch)
         layer = layer.resize((max(1, target_w), layer.size[1]), Image.LANCZOS)
         if angle:
             layer = layer.rotate(angle, resample=Image.BICUBIC, expand=True)
@@ -134,8 +149,8 @@ def livery(sc, skin, out_path):
                 (s * 0.24, vfront), (s * 0.20, vtop1)], main)
         P.poly([(s * u, v) for u, v in _swoosh(24, 0.24, 0.50, vtop1 + 0.01, rows[2], 0.03, 0.035)], acc)
         P.poly([(s * u, v) for u, v in _swoosh(24, 0.28, 0.52, vfront - 0.01, vtop1 + 0.02, 0.02, 0.018)], base)
-    P.text("TECHSPEED", 0.0, (rows[6] + rows[8]) / 2 + 0.005, 0.042, white, width_m=0.36)
-    P.text("RACING EQUIPMENT", 0.0, (rows[7] + rows[9]) / 2 - 0.012, 0.018, white, font=TEXT_FONT, shear=0, width_m=0.27)
+    P.text("TECHSPEED", 0.0, (rows[6] + rows[8]) / 2 + 0.005, 0.042, white, font=TS_FONT, width_m=0.36)
+    P.text("RACING EQUIPMENT", 0.0, (rows[7] + rows[9]) / 2 - 0.012, 0.018, white, font=TS_SUB, shear=0, width_m=0.27)
 
     # ---------------- front panel (u = viewer left->right, v from the bottom up)
     pp = sc.panels["panel"]
@@ -149,7 +164,7 @@ def livery(sc, skin, out_path):
     P.rounded(-0.135, plate_lo, 0.135, plate_hi, 0.04, skin["plate"])
     P.text(skin["number"], 0.0, (plate_lo + plate_hi) / 2, (plate_hi - plate_lo) * 0.72, skin["num"], font=NUM_FONT,
            shear=0.12)
-    P.text("TECHSPEED", 0.0, (plate_hi + total) / 2 + 0.004, 0.018, white, width_m=0.15)
+    P.text("TECHSPEED", 0.0, (plate_hi + total) / 2 + 0.004, 0.018, white, font=TS_FONT, width_m=0.15)
 
     # ---------------- side pods (u: metres, panel 'front' tells which end is the front)
     for key in ("pod_L", "pod_R"):
@@ -188,8 +203,8 @@ def livery(sc, skin, out_path):
         a, b = sorted((U(0.02), U(0.21)))
         P.rounded(a, 0.055, b, 0.235, 0.02, skin["plate"])
         P.text(skin["number"], (a + b) / 2, 0.145, 0.15, skin["num"], font=NUM_FONT, shear=0.12)
-        P.text("TECHSPEED", U(0.55), 0.165, 0.040, white, width_m=0.30)
-        P.text("RACING EQUIPMENT", U(0.57), 0.125, 0.016, white, font=TEXT_FONT, shear=0, width_m=0.20)
+        P.text("TECHSPEED", U(0.55), 0.165, 0.040, white, font=TS_FONT, width_m=0.30)
+        P.text("RACING EQUIPMENT", U(0.57), 0.125, 0.016, white, font=TS_SUB, shear=0, width_m=0.20)
 
     _rear(img, sc, skin)
 
@@ -226,7 +241,7 @@ def _rear(img, sc, skin):
             r = 0.034
             P.draw.ellipse([cx - r * su, cy - r * sv, cx + r * su, cy + r * sv], fill=(238, 96, 40))
         # TECHSPEED on the top deck behind the seat
-        P.text("TECHSPEED", 0.0, (rows[2] + rows[3]) / 2, 0.024, (235, 235, 235), width_m=0.24)
+        P.text("TECHSPEED", 0.0, (rows[2] + rows[3]) / 2, 0.024, (235, 235, 235), font=TS_FONT, width_m=0.24)
     elif rental:
         black = (16, 16, 18)
         P.fill(black)                                         # the rental cover is plain black plastic
@@ -248,7 +263,7 @@ def _rear(img, sc, skin):
                 P.poly([(x - 0.022, vc + 0.012), (x, vc - 0.018), (x + 0.022, vc + 0.012), (x + 0.012, vc + 0.012),
                         (x, vc - 0.004), (x - 0.012, vc + 0.012)], (250, 170, 60))
     else:
-        P.text("TECHSPEED", 0.0, (rows[5] + rows[6]) / 2, 0.03, white, width_m=0.30)
+        P.text("TECHSPEED", 0.0, (rows[5] + rows[6]) / 2, 0.03, white, font=TS_FONT, width_m=0.30)
 
 
 # ---------------------------------------------------------------- rental fleet liveries
@@ -426,7 +441,7 @@ def _nose_fleet(img, sc, v1):
         # the logo between the brake duct's notch and the wing end's round cut (the user, 514401612: it ran into the cut)
         _velopark(P, s * 0.477, r(7.55), 0.046)
     # low on the face, just over the protector's top tube (the studio front and 3/4 shots; it sat in the face's upper half)
-    P.text("TECHSPEED", 0.0, r(9) + (r(8) - r(9)) * 0.62, 0.055, WHITE, font=LOGO_FONT, shear=0, width_m=0.40)
+    P.text("TECHSPEED", 0.0, r(9) + (r(8) - r(9)) * 0.62, 0.055, WHITE, font=TS_FONT, shear=0, width_m=0.40)
 
 
 def _pods_fleet_v1(img, sc):
@@ -448,8 +463,8 @@ def _pods_fleet_v1(img, sc):
                 (u0 - 0.02, red - 0.003)], GOLD)
         mid = (u0 + u1) / 2
         width = min(0.26, (u1 - u0) * 0.8)
-        P.text("TECHSPEED", mid, 0.187, 0.024, WHITE, width_m=width)
-        P.text("RACING EQUIPMENT", mid, 0.166, 0.010, WHITE, font=TEXT_FONT, shear=0, width_m=width * 0.75)
+        P.text("TECHSPEED", mid, 0.187, 0.024, WHITE, font=TS_FONT, width_m=width)
+        P.text("RACING EQUIPMENT", mid, 0.166, 0.010, WHITE, font=TS_SUB, shear=0, width_m=width * 0.75)
 
 
 def _panel_fleet(img, sc, skin, v1):
@@ -474,7 +489,7 @@ def _panel_fleet(img, sc, skin, v1):
         pu0, pu1, pv1, pv0 = U(cols[0]), U(cols[-1]), V(rows[0]), V(rows[-1])
         P.rounded(pu0 - 0.003, pv0 - 0.003, pu1 + 0.003, pv1 + 0.003, 0.033, BLACK)
         _plate(P, pu0, pv0, pu1, pv1, 0.03, skin, SERIF_NUM, 0.70, 0.06)
-        P.text("TECHSPEED", 0.0, (pv1 + total) / 2 + 0.002, 0.018, WHITE, font=LOGO_FONT, shear=0, width_m=0.16)
+        P.text("TECHSPEED", 0.0, (pv1 + total) / 2 + 0.002, 0.018, WHITE, font=TS_FONT, shear=0, width_m=0.16)
         return
     if not v1:
         _panel_v2(P, pp, w, total, skin)
@@ -500,7 +515,7 @@ def _panel_fleet(img, sc, skin, v1):
         _plate(P, -w(hi) * 0.62, lo + 0.01, w(hi) * 0.62, hi, 0.02, skin, NARROW_NUM, 0.80, 0.0)
     else:
         _plate(P, -w(hi) * 0.80, lo, w(hi) * 0.72, hi, 0.035, skin, SERIF_NUM, 0.70, 0.06)
-    P.text("TECHSPEED", 0.0, (hi + total) / 2 + 0.003, 0.018, WHITE, font=LOGO_FONT, shear=0, width_m=0.16)
+    P.text("TECHSPEED", 0.0, (hi + total) / 2 + 0.003, 0.018, WHITE, font=TS_FONT, shear=0, width_m=0.16)
 
 
 def _panel_v2(P, pp, w, total, skin):
@@ -547,7 +562,7 @@ def _panel_v2(P, pp, w, total, skin):
     u0, u1 = U(165), U(472)
     P.rounded(u0 - 0.004, v_pl - 0.004, u1 + 0.004, V(92) + 0.004, 0.034, BLACK)
     _plate(P, u0, v_pl, u1, V(92), 0.03, skin, SERIF_NUM, 0.70, 0.06)
-    P.text("TECHSPEED", 0.0, (V(92) + total) / 2 + 0.003, 0.018, WHITE, font=LOGO_FONT, shear=0, width_m=0.16)
+    P.text("TECHSPEED", 0.0, (V(92) + total) / 2 + 0.003, 0.018, WHITE, font=TS_FONT, shear=0, width_m=0.16)
 
 
 def _pod_left_v2(P, pd, skin, v_at):
@@ -1047,26 +1062,27 @@ def radiator(out_path):
 
 def shroud(out_path):
     img = Image.new("RGBA", (512, 256), (190, 18, 22, 255))
-    d = ImageDraw.Draw(img)
-    f = ImageFont.truetype(LOGO_FONT, 42)
-    d.text((256, 128), "TECHSPEED", font=f, fill=(245, 245, 245), anchor="mm")
+    _centred(img, brand.fit(lambda h: brand.wordmark(h, (245, 245, 245)), 360, 40), 256, 128)
     img.convert("RGB").save(out_path)
 
 
+def _centred(img, mark, cx, cy):
+    img.alpha_composite(mark, (int(round(cx - mark.width / 2)), int(round(cy - mark.height / 2))))
+
+
 def badge(out_path):
-    img = Image.new("RGB", (256, 170), (10, 10, 10))
-    d = ImageDraw.Draw(img)
-    f = ImageFont.truetype(LOGO_FONT, 34)
-    d.text((128, 85), "TECHSPEED", font=f, fill=(230, 30, 30), anchor="mm")
-    img.save(out_path)
+    """The steering wheel's hub: Techspeed's red T over TECHSPEED in red, on black."""
+    img = Image.new("RGBA", (256, 170), (10, 10, 10, 255))
+    _centred(img, brand.t_logo(96, brand.T_RED, margin=0.08), 128, 62)
+    _centred(img, brand.fit(lambda h: brand.wordmark(h, (230, 30, 30)), 220, 22), 128, 136)
+    img.convert("RGB").save(out_path)
 
 
 def pedal_plate(out_path):
-    img = Image.new("RGB", (256, 256), (14, 14, 16))
-    d = ImageDraw.Draw(img)
-    f = ImageFont.truetype(LOGO_FONT, 64)
-    d.text((128, 128), "TECH", font=f, fill=(235, 235, 235), anchor="mm")
-    img.save(out_path)
+    """The rental's pedal plates: TECH in the wordmark's face, white on black."""
+    img = Image.new("RGBA", (256, 256), (14, 14, 16, 255))
+    _centred(img, brand.fit(lambda h: brand.text("TECH", h, (235, 235, 235)), 200, 80), 128, 128)
+    img.convert("RGB").save(out_path)
 
 
 def pod_stripe(out_path):

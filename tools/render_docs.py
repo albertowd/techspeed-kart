@@ -2,8 +2,10 @@
 
     python tools/render_docs.py
 
-Writes docs/screens/<n>-<name>.jpg from the source models and docs/liveries.jpg from the first four liveries'
-previews of each version. The liveries it shows are painted into build/skins (tools/paint_skins.py) as needed.
+Writes docs/screens/<n>-<name>.jpg from the source models, docs/liveries.jpg from the first four liveries'
+previews of each version, and docs/social_preview.jpg (the repository's picture on GitHub, 1280 x 640) from the
+first screen with the Techspeed badge and a caption. The liveries it shows are painted into build/skins
+(tools/paint_skins.py) as needed.
 """
 import os
 import sys
@@ -15,6 +17,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import blender_bridge as bb  # noqa: E402
 import paint_skins  # noqa: E402
+import techspeed_brand as brand  # noqa: E402
 import textures  # noqa: E402
 from render_previews import skin_previews, swap_skin_textures  # noqa: E402
 
@@ -31,6 +34,28 @@ SHOTS = [
 
 
 GRID = 4                                           # liveries per version in docs/liveries.jpg
+SOCIAL = (1280, 640)                               # GitHub's social preview size
+SOCIAL_CAPTION = "RENTAL KARTS - V1 AND V2"
+
+
+def social_preview(screen):
+    """docs/social_preview.jpg: the screen scaled to 1280 wide and cropped to 640 high, darkening to grey at the
+    bottom, with the Techspeed badge over its lower left and the caption across the foot."""
+    w, h = SOCIAL
+    shot = Image.open(screen).convert("RGB")
+    shot = shot.resize((w, round(shot.height * w / shot.width)), Image.LANCZOS)
+    top = 40
+    im = shot.crop((0, top, w, top + h)).convert("RGBA")
+    fade = Image.linear_gradient("L").resize((w, h // 2))           # 0 at its top, 255 at its foot
+    shade = Image.new("RGBA", (w, h // 2), (24, 24, 28, 255))
+    shade.putalpha(fade.point(lambda a: int(a * 0.6)))
+    im.alpha_composite(shade, (0, h - h // 2))
+    badge = brand.badge(520)
+    im.alpha_composite(badge, (55, 425))
+    caption = brand.fit(lambda px: brand.text(SOCIAL_CAPTION, px, (250, 250, 250), weight=500), w - 2 * 60, 48)
+    im.alpha_composite(caption, ((w - caption.width) // 2, 565 - caption.height // 2))
+    im.convert("RGB").save(os.path.join(ROOT, "docs", "social_preview.jpg"), quality=90)
+    print("wrote social preview")
 
 
 def set_skin(variant, skin):
@@ -69,6 +94,7 @@ def main():
             grid.paste(t, ((i % cols) * 511, (i // cols) * 287))
         grid.save(os.path.join(ROOT, "docs", "liveries.jpg"), quality=88)
         print("wrote liveries")
+    social_preview(os.path.join(OUT, SHOTS[0][0] + ".jpg"))
 
 
 if __name__ == "__main__":

@@ -1,5 +1,5 @@
 Title: techspeed-kart
-Version: 0.2.0
+Version: 0.3.0
 Tag line: The Techspeed rental karts from Velopark (v2 and v1, 9, 11 and 13 hp), for Assetto Corsa and BeamNG.drive.
 
 ----- paste everything below into the description -----
@@ -39,8 +39,8 @@ The Techspeed rental karts from Velopark, Brazil, for Assetto Corsa and BeamNG.d
 [*]One gear and a centrifugal clutch that bites at 2200 rpm and locks at 2800; the brake pedal frees it, as on the real rentals. It heats up while it slips, and slow corners taken flat out can ruin it.
 [*]Honda's stock governor and the real karts' sprockets: top speeds matched to videos of the real karts at Velopark (~72, ~78 and ~81 km/h), and up to ~3 km/h more in a draft in Assetto Corsa.
 [*]Brakes on the rear axle only, and a tank that lasts two 25-minute heats.
-[*]The rental fleets' real liveries, karts 1 to 36, every third one on worn tyres.
-[*]Assetto Corsa: lower-detail models for karts far away. Custom Shaders Patch is needed for the single gear and the clutch heat, the tyres changing with the rain, and the nose and rear cover crumpling in crashes.
+[*]The rental fleets' real liveries, karts 1 to 36, with Techspeed's own lettering, every third one on worn tyres.
+[*]Assetto Corsa: lower-detail models for karts far away. Custom Shaders Patch is needed for the single gear and the clutch heat, the tyres changing with the rain, a new tyre's red line wearing off over the first 2 km, and the nose and rear cover crumpling in crashes.
 [*]BeamNG.drive: a soft-body kart with a rigid steel frame and plastic bodywork that shakes on its mounts, dents and comes off in crashes, and a light version of each kart for big AI grids.
 [/LIST]
 

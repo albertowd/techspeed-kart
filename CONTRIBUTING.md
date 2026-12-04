@@ -7,10 +7,10 @@ For what the mod is and how to install it, see the [README](README.md).
 
 | Folder | What is in it |
 |---|---|
-| `source/` | The karts' sources: `rental/` (v2) and `rental_v1/`, each a multi-piece `.blend` (with an `.fbx` copy) and its textures (with kart 1's livery), and `logos/` (the Velopark logo the liveries carry). Both games are built from these. See [Sources](#sources). |
-| `tools/` | Python scripts that make the sources, convert them to each game, paint the liveries and render the pictures. `tools/dev/` holds the checks and the photo-matching tools. |
+| `source/` | The karts' sources: `rental/` (v2) and `rental_v1/`, each a multi-piece `.blend` (with an `.fbx` copy) and its textures (with kart 1's livery), and `logos/` (the Velopark logo the liveries carry, and Techspeed's badge and T, `logo.png` and `icon.png`). Both games are built from these. See [Sources](#sources). |
+| `tools/` | Python scripts that make the sources, convert them to each game, paint the liveries and render the pictures. `tools/dev/` holds the checks and the photo-matching tools, `tools/fonts/` the Techspeed lettering's fonts (OFL). |
 | `references/` | Photos and videos of the real karts the model is made from, and the GoKart 0.5c mod archive (`GoKart_0.5c.7z`, whose sound banks the Assetto Corsa karts use; downloaded from [overtake.gg](https://www.overtake.gg/threads/gokart.138738/); replace it here when GoKart is updated there). |
-| `docs/` | The pictures in the README, which the overtake.gg page uses too. |
+| `docs/` | The pictures in the README, which the overtake.gg page uses too, and `social_preview.jpg`, the repository's picture on GitHub (Settings, Social preview). |
 | `overtake/` | The overtake.gg description; its `Version:` line is the mod's version. `CHANGELOG.md`, in the root folder, lists what changed in each version. |
 | `.github/workflows/` | The release build, from a version tag on `main`. |
 
@@ -40,7 +40,7 @@ They also read files that are kept out of the repository:
 .venv\Scripts\python tools\build_all.py --no-previews   # skip the livery preview renders
 .venv\Scripts\python tools\build_all.py --regen-source  # throw the .blend sources away and make them again
 .venv\Scripts\python tools\build_all.py --release       # every livery (36 per version), as a release ships
-.venv\Scripts\python tools\render_docs.py               # the pictures in docs/
+.venv\Scripts\python tools\render_docs.py               # the pictures in docs/ (screens, liveries, social preview)
 ```
 
 It makes, with the same names in every version (BeamNG's rule for mod zips: letters, digits, `-` and `_` only,
@@ -54,20 +54,7 @@ Nothing is copied into the games; the unpacked builds are in `build/ac` and `bui
 hand to try them (see the README).
 
 A local build carries one livery per kart (number 1 of each fleet), to keep it quick. `.github/workflows/build.yml`
-runs only for a release, which carries the full fleets: set the new version in `overtake/OVERTAKE.md`, turn
-`[Unreleased]` in `CHANGELOG.md` into `## [<version>] - <date>` (with a new empty `[Unreleased]` above it and the
-compare links at the bottom), commit on `main`, and push it with a tag `v<version>`:
-
-```
-git tag v0.1.1
-git push origin main v0.1.1
-```
-
-The workflow then builds with `--release` and publishes the GitHub release, titled with the version, with the
-version's `CHANGELOG.md` section as its notes and both archives attached (or adds them to the release if it already
-exists). It stops if the tag isn't on `main`, if it doesn't match the version in `overtake/OVERTAKE.md` or the
-changelog has no section for it, and it takes the AC sound banks from `references/GoKart_0.5c.7z` (`--release` stops without them rather than ship
-silent karts). If a build fails, the end of its output is shown as an annotation on the run's summary page.
+runs only for a release, which carries the full fleets (see [Making a release](#making-a-release)).
 
 | Kart | AC folder | BeamNG config |
 |---|---|---|
@@ -80,6 +67,36 @@ silent karts). If a build fails, the end of its output is shown as an annotation
 
 Engine curves, weights, gearing, brakes, fuel and tyre grip are in `tools/cars.py`. The racing kart's definitions stay
 there too but it isn't built for now (`cars.BUILD_VARIANTS`).
+
+## Making a release
+
+Every release follows these rules; don't tag until all three hold:
+
+1. **The changelog is consolidated.** Everything under `[Unreleased]` in `CHANGELOG.md` moves into the release's own
+   section, `## [<version>] - <date>` (the version being released, dated the day it is tagged), with a new empty
+   `[Unreleased]` above it and the compare links at the bottom pointing to the new tag. Only finished work goes in:
+   what is half done or doesn't work yet goes back to `TODO.md`, not into the release notes. One line per change,
+   written for the players, each said once (a fix to something new in the same release is not a line of its own).
+2. **Every picture is up to date.** Render them again from the release's sources and look at each one: they must
+   show the karts as they ship. `python tools/render_docs.py` makes the screens, the livery grid and the social
+   preview in `docs/`; `python tools/techspeed_brand.py` the logos in `source/logos/`. Upload the new social preview
+   to GitHub (Settings, Social preview) and the screens to overtake.gg.
+3. **Every document is revised.** Read `README.md`, `CONTRIBUTING.md`, `TODO.md` and `overtake/OVERTAKE.md` through
+   against the release and fix what is stale: features, figures, file names, install steps, known issues and what is
+   tested in game. A finished `TODO.md` item goes into the changelog.
+
+Then set the new version in `overtake/OVERTAKE.md`, commit on `main`, and push it with a tag `v<version>`:
+
+```
+git tag v<version>
+git push origin main v<version>
+```
+
+The workflow then builds with `--release` and publishes the GitHub release, titled with the version, with the
+version's `CHANGELOG.md` section as its notes and both archives attached (or adds them to the release if it already
+exists). It stops if the tag isn't on `main`, if it doesn't match the version in `overtake/OVERTAKE.md` or the
+changelog has no section for it, and it takes the AC sound banks from `references/GoKart_0.5c.7z` (`--release` stops without them rather than ship
+silent karts). If a build fails, the end of its output is shown as an annotation on the run's summary page.
 
 ## Sources
 
@@ -117,7 +134,10 @@ per kart locally, all 36 in a release. Only kart 1's livery is in the source, as
 (the one the `.blend` shows). To change a livery, change `SKINS` or the painting code in `tools/textures.py`.
 
 The rentals come in their fleets' liveries, numbered 1 to 36 (`FLEET_SIZE`): the v2 in gloss black with red and orange
-flames, the v1 in black, red and gold; the Velopark logo is `source/logos/velopark.png`. Every third kart
+flames, the v1 in black, red and gold; the Velopark logo is `source/logos/velopark.png`. Techspeed's own lettering
+(TECHSPEED, RACING EQUIPMENT, the pedals' TECH, the steering wheel's T) is drawn by `tools/techspeed_brand.py` in the
+wordmark's face (Orbitron, `tools/fonts/`, OFL), and `python tools/techspeed_brand.py` writes the badge and the T as
+`source/logos/logo.png` and `icon.png`. Every third kart
 (`WORN_EVERY`) runs worn tyres: its skin folder also holds a `tyre.png` without the new-tyre red line.
 
 ## The converters
@@ -137,6 +157,9 @@ from the driver's bones, kept in `tools/driver_80_skeleton.json` (refresh it fro
 - AC's AI plans its fuel and pit stops from `data/fuel_cons.ini` (`KM_PER_LITER`), not from `car.ini`'s
   `CONSUMPTION`; `export_ac` works it out from the consumption. Without it the AI reckoned a tank lasted one lap,
   pitted on lap 1 and was marked retired. AC's `log.txt` shows the plan (`Max laps with max fuel`).
+- A new tyre's red line wears off: AC keeps a tyre's texture all session, so the car script `extension/tyres.lua`
+  swaps the tyres' textures for the next stage of wear (`export_ac.TYRE_WEAR_KM`, the last one the used tyre) as the
+  kart covers the distance, and starts again on new tyres. The worn-tyre liveries are left alone.
 
 Each AC kart has four levels of detail (`export_ac.AC_LODS`, listed in `data/lods.ini`): the full model up to 12 m,
 then `_LOD_B` (to 40 m), `_LOD_C` (to 150 m) and `_LOD_D`. `blender_bridge.collect` bakes them from the same source:
@@ -218,11 +241,12 @@ the physics from the SkipBarber's, with stand-in tyres (see TODO.md).
 ## Tested in game
 
 - Assetto Corsa: the rentals drive at Techspeed Velopark: cockpit cameras, steering, the pedals and the driver's feet
-  (with Custom Shaders Patch). CSP loads the car physics script, and the tyres change with the rain.
+  (with Custom Shaders Patch). CSP loads the car physics script, the tyres change with the rain, and a new tyre's red
+  line wears off.
 - BeamNG.drive 0.40: the rentals drive, with the pedals moving and the previews in the vehicle selector.
 - Not yet seen in game: the driver's new posture in Assetto Corsa, the 36 fleet liveries, the onboard sound in both
-  games, the clutch heat, the AI's fuel plan with `fuel_cons.ini`, and the latest bodywork (nose, left pod, ballast
-  box).
+  games, the clutch heat, the AI's fuel plan with `fuel_cons.ini`, and the latest bodywork (nose, left pod,
+  ballast box).
 
 ## Known gaps
 

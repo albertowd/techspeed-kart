@@ -1,5 +1,7 @@
 # techspeed-kart
 
+<img src="source/logos/logo.png" alt="Techspeed, kart equipment" width="300">
+
 The Techspeed rental karts from Velopark, Brazil, for Assetto Corsa and BeamNG.drive. Both versions of the rental
 are here: the v2 with the steel tube protector, and the earlier v1 with the rubber band. Each comes with three Honda
 engines (9, 11 and 13 hp). They are modelled from photos of the real karts and drive like them: one gear, a
@@ -29,8 +31,8 @@ In BeamNG.drive the three rentals of each version share one chassis, so they wei
 182 kg v1).
 
 Every kart comes in its fleet's livery, karts 1 to 36, as photographed at the track. The v2 is gloss black with red
-and orange flames, and the v1 black, red and gold, both with the Velopark logos and yellow number plates. Every third
-kart runs on worn tyres.
+and orange flames, and the v1 black, red and gold, both with Techspeed's own lettering, the Velopark logos and yellow
+number plates. Every third kart runs on worn tyres.
 
 ![Liveries](docs/liveries.jpg)
 
@@ -55,7 +57,8 @@ The karts run in plain Assetto Corsa, but with [Custom Shaders Patch](https://ac
   to move.
 - Clutch heat (see below).
 - The engine sounding louder from the cockpit than from outside, and the pedals and the driver's feet moving.
-- Tyres that change with the rain, and a nose and rear cover that crumple in crashes.
+- Tyres that change with the rain, and a new tyre's red line that wears off over the first 2 km.
+- A nose and rear cover that crumple in crashes.
 
 ## Driving them
 
