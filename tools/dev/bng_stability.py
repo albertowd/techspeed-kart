@@ -4,7 +4,7 @@ import json
 import math
 import sys
 
-jb = json.load(open(sys.argv[1]))
+jb = json.load(open(sys.argv[1], encoding="utf-8"))
 for pn, p in jb.items():
     if "nodes" not in p:
         continue

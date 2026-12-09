@@ -27,7 +27,7 @@ def write(path, meshes, materials):
         N = np.vstack([s[2] for s in subs])
         U = np.vstack([s[3] for s in subs])
         blocks, off = [], 0
-        for m, p, n, uv, t in subs:
+        for m, p, _n, _uv, t in subs:
             idx = (np.asarray(t, int) + off).reshape(-1)
             blocks.append(f'<triangles material="{escape(m)}" count="{len(t)}">'
                           f'<input semantic="VERTEX" source="#{gid}-vtx" offset="0"/>'

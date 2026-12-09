@@ -5,7 +5,6 @@ on the model's surface points), then cut both at fore-aft stations to compare th
         -> build/recon/aligned.npy           the cloud in model coordinates (x right, y forward, z up, metres)
            build/recon/sections.jpg          cloud (black) and model (red) sections at each station, real y
 """
-import math
 import os
 import sys
 
@@ -76,7 +75,7 @@ def main():
     path = next((a for a in args if a.endswith(".ply")), os.path.join(RECON, "kart1_wide.ply"))
     K, C = load_cloud(path)
     sc = km.build("rental")
-    M, names = model_points(sc)
+    M, _names = model_points(sc)
     # start: the cloud's extent fore and aft on the model's (protector to protector), centres together
     s = (M[:, 1].max() - M[:, 1].min()) / (np.percentile(K[:, 1], 99.5) - np.percentile(K[:, 1], 0.5))
     R, t = np.eye(3), np.median(M, 0) - s * np.median(K, 0)
@@ -86,7 +85,7 @@ def main():
         sub = X[:: max(1, len(X) // 40000)]
         d, q = [], []
         for p in sub:
-            co, idx, dist = tm.find(p)
+            co, _idx, dist = tm.find(p)
             d.append(dist)
             q.append(co)
         d, q = np.array(d), np.array(q)

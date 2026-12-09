@@ -17,7 +17,10 @@ MATERIALS = {
     # frame
     "chassis_gunmetal": dict(color=(0.16, 0.165, 0.17), metal=0.6, rough=0.45),
     "chassis_black":    dict(color=(0.03, 0.03, 0.03), metal=0.2, rough=0.45),
-    "protector":        dict(color=(0.025, 0.025, 0.025), metal=0.1, rough=0.5),
+    # the protector's pipes (and the seat's and pedals' frames): metallic black powder coat (as plain black paint they
+    # read grey in game, the user). In AC sharp sun glints but little of the sky (ac_fresnel: fresnelC, fresnelMaxLevel,
+    # as Kunos' black metal): at 0.10 / 0.20 the sky washed them grey beside the frame, the user
+    "protector":        dict(color=(0.02, 0.02, 0.022), metal=0.5, rough=0.35, ac_fresnel=(0.02, 0.08)),
     # metal parts
     "steel":            dict(color=(0.75, 0.75, 0.76), metal=1.0, rough=0.18),
     # the bolts, nuts and studs: a darker, duller steel than the polished wheels (the user: they read chromed)
@@ -33,10 +36,11 @@ MATERIALS = {
                                                                                  # metal showed only the dark cover round them)
     # wheels
     # moulded rubber: satin sidewalls, matte tread, raised lettering (textures.tyre and its surface maps); in AC the
-    # game's tyre shader (ac_tyre; ac_shine: ksSpecular, ksSpecularEXP, fresnelMaxLevel), the only one CSP knows tyres by
+    # game's tyre shader (ac_tyre; ac_shine: ksSpecular, ksSpecularEXP, fresnelMaxLevel), the only one CSP knows tyres by;
+    # ac_light: ksAmbient, ksDiffuse, as Kunos' tyres have them (at 0.45 / 0.55 the black rubber read grey, the user)
     "tyre":             dict(color=(1, 1, 1), metal=0.0, rough=0.8, texture="tyre.png",
                              rough_map="tyre_rough.png", normal_map="tyre_nrm.png", ac_tyre=True,
-                             ac_shine=(0.35, 28.0, 0.02)),
+                             ac_shine=(0.25, 20.0, 0.025), ac_light=(0.30, 0.35)),
     "rim_black":        dict(color=(0.03, 0.03, 0.035), metal=0.7, rough=0.35),
     "rim_alu":          dict(color=(0.86, 0.86, 0.88), metal=0.7, rough=0.32),   # satin polished aluminium: a mirror
                                                                                  # face only showed the dark protector

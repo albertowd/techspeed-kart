@@ -208,10 +208,11 @@ def _evaluate(obj):
 
 
 def _evaluated_mesh(obj, lod):
-    """The object's mesh with its modifiers applied. For a LOD (dict(ratio, min_tris, drop, subsurf, bevel)), its
-    Subdivision modifiers are held to lod["subsurf"] levels, its Bevels left out unless lod["bevel"], and it is
-    decimated to lod["ratio"] of its triangles (never under lod["min_tris"]) by a Decimate modifier added for the
-    moment before its Solidify and Bevel, so a shell keeps two even sides. The object is left as it was."""
+    """The object's mesh with its modifiers applied. For a LOD (dict(ratio, min_tris, drop, subsurf, bevel), and
+    optionally max_tris and floors), its Subdivision modifiers are held to lod["subsurf"] levels, its Bevels left
+    out unless lod["bevel"], and it is decimated to lod["ratio"] of its triangles (never over lod["max_tris"] nor
+    under lod["min_tris"], or the higher floor lod["floors"] gives parts by name) by a Decimate modifier added for
+    the moment before its Solidify and Bevel, so a shell keeps two even sides. The object is left as it was."""
     if not lod:
         return _evaluate(obj)
     saved = []
@@ -226,7 +227,13 @@ def _evaluated_mesh(obj, lod):
         me = _evaluate(obj)
         me.calc_loop_triangles()
         nt = len(me.loop_triangles)
-        ratio = max(lod["ratio"], lod["min_tris"] / max(nt, 1))
+        ratio = lod["ratio"]
+        if lod.get("max_tris"):                               # a cap for the densest meshes (the v2's side pods)
+            ratio = min(ratio, lod["max_tris"] / max(nt, 1))
+        # a higher floor for the parts named in lod["floors"] (name start: triangles): long thin shells (the v1's
+        # band) break apart and round ones (the tyres) turn square below it
+        floor = max([lod["min_tris"]] + [n for start, n in lod.get("floors", {}).items() if obj.name.startswith(start)])
+        ratio = max(ratio, floor / max(nt, 1))
         if ratio >= 0.999 or len(obj.data.polygons) <= 4:     # Decimate needs more than 3 faces
             return me
         bpy.data.meshes.remove(me)

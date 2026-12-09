@@ -8,11 +8,12 @@ skin; this check can't see that.
 
     python tools/dev/check_faces.py [rental|racing ...]
 """
-import os, sys
+import os
+import sys
 import numpy as np
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.join(ROOT, "tools"))
-import blender_bridge as bb
+import blender_bridge as bb  # noqa: E402
 for variant in sys.argv[1:] or ["rental", "racing"]:
     bb.open_source(os.path.join(ROOT, "source", variant, variant + ".blend"))
     nodes, baked = bb.collect()

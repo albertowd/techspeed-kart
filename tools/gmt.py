@@ -170,7 +170,7 @@ def write(path, name, position, meshes, materials):
     vert["t"], vert["b"] = tan, binorm
     vert["uv"] = np.column_stack([uvd, uvd, np.zeros((vc, 4))])
     out += vert.tobytes()
-    for s, m in enumerate(subs):
+    for m in subs:
         out += np.asarray(m[3], "<u2").ravel().tobytes()
 
     out += struct.pack("<I", len(materials))
@@ -184,7 +184,7 @@ def write(path, name, position, meshes, materials):
 def read(path):
     """Read a GMT back: the header fields, sub-meshes, triangles (from the index buffer), materials. For checks."""
     b = open(path, "rb").read()
-    vc, voff, ic, ioff, mc, moff, fc, foff, kc, koff, bc, boff = struct.unpack_from("<12I", b, 0x13c)
+    vc, voff, ic, ioff, mc, moff, fc, _foff, kc, _koff, bc, _boff = struct.unpack_from("<12I", b, 0x13c)
     out = dict(name=b[0x17c:0x1bc].split(b"\0")[0].decode("ascii", "replace"), tag_ok=b[0x1bc:0x1cc] == TAG,
                position=struct.unpack_from("<3f", b, 0x114), box=(struct.unpack_from("<3f", b, 0xc8), struct.unpack_from("<3f", b, 0xd4)),
                radius=struct.unpack_from("<f", b, 0xe0)[0], counts=dict(v=vc, i=ic, m=mc, f=fc, k=kc, b=bc))

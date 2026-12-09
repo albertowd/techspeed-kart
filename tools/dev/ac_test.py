@@ -95,8 +95,8 @@ for name in ("race.ini", "video.ini"):
     shutil.copy(p, p + ".kart_test_bak")
     backups.append(p)
 try:
-    open(os.path.join(CFG, "race.ini"), "w").write(RACE)
-    vid = open(os.path.join(CFG, "video.ini") + ".kart_test_bak").read().splitlines()
+    open(os.path.join(CFG, "race.ini"), "w", encoding="utf-8").write(RACE)
+    vid = open(os.path.join(CFG, "video.ini") + ".kart_test_bak", encoding="utf-8").read().splitlines()
     out = []
     for line in vid:
         k = line.split("=")[0].strip().upper()
@@ -107,7 +107,7 @@ try:
         elif k == "HEIGHT":
             line = "HEIGHT=900"
         out.append(line)
-    open(os.path.join(CFG, "video.ini"), "w").write("\n".join(out) + "\n")
+    open(os.path.join(CFG, "video.ini"), "w", encoding="utf-8").write("\n".join(out) + "\n")
     proc = subprocess.Popen([os.path.join(AC, "acs.exe")], cwd=AC)
     t0 = time.time()
     while time.time() - t0 < wait and proc.poll() is None:
@@ -115,7 +115,8 @@ try:
     alive = proc.poll() is None
     if alive and os.environ.get("AC_DRIVE"):
         # bring AC forward, click the start (logo) button, wait, screenshot cockpit, F1 -> next camera
-        subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", os.path.join(os.path.dirname(os.path.abspath(__file__)), "ac_click.ps1")])
+        click = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ac_click.ps1")
+        subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", click], check=False)
         time.sleep(int(os.environ.get("AC_DRIVE")))
     ps = ("Add-Type -AssemblyName System.Windows.Forms,System.Drawing;"
           "$b=[System.Windows.Forms.Screen]::PrimaryScreen.Bounds;"
@@ -124,12 +125,13 @@ try:
           f"$bmp.Save('{shot}');")
     shots = bool(os.environ.get("KART_TEST_SCREENSHOT"))      # opt-in: captures the whole desktop
     if shots:
-        subprocess.run(["powershell", "-NoProfile", "-Command", ps])
+        subprocess.run(["powershell", "-NoProfile", "-Command", ps], check=False)
     if shots and alive and os.environ.get("AC_DRIVE"):
         keys = ("Add-Type -AssemblyName System.Windows.Forms;$w=New-Object -ComObject WScript.Shell;"
-                "$w.AppActivate((Get-Process acs).Id)|Out-Null;Start-Sleep 1;[System.Windows.Forms.SendKeys]::SendWait('{F1}');Start-Sleep 3;")
-        subprocess.run(["powershell", "-NoProfile", "-Command", keys])
-        subprocess.run(["powershell", "-NoProfile", "-Command", ps.replace(shot, shot.replace(".png", "_b.png"))])
+                "$w.AppActivate((Get-Process acs).Id)|Out-Null;Start-Sleep 1;"
+                "[System.Windows.Forms.SendKeys]::SendWait('{F1}');Start-Sleep 3;")
+        subprocess.run(["powershell", "-NoProfile", "-Command", keys], check=False)
+        subprocess.run(["powershell", "-NoProfile", "-Command", ps.replace(shot, shot.replace(".png", "_b.png"))], check=False)
     if alive:
         proc.kill()
     print("acs alive after %ds: %s (exit %s)" % (wait, alive, proc.poll()))

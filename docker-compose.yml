@@ -1,0 +1,86 @@
+# SonarQube for scanning the tools' code locally (see CONTRIBUTING.md, "Linting and SonarQube"):
+#
+#   docker compose up -d                  the server, on http://localhost:9000 (first start: a minute or two)
+#   docker compose run --rm scanner       Ruff's report, then the scan (needs SONAR_TOKEN, in .env or the shell)
+#   docker compose down                   stop it (the analyses stay in the volumes; down -v deletes them)
+#
+# The repository is at /usr/src in both Ruff and the scanner, so the paths in Ruff's report are the ones the
+# scanner sees and SonarQube puts Ruff's findings on the right lines.
+name: techspeed-kart-sonar
+
+services:
+  db:
+    image: postgres:17.12
+    environment:
+      POSTGRES_USER: sonar
+      POSTGRES_PASSWORD: sonar
+      POSTGRES_DB: sonar
+    volumes:
+      - postgresql:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U sonar -d sonar"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    restart: unless-stopped
+
+  sonarqube:
+    image: sonarqube:26.12.0.136340-community
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      SONAR_JDBC_URL: jdbc:postgresql://db:5432/sonar
+      SONAR_JDBC_USERNAME: sonar
+      SONAR_JDBC_PASSWORD: sonar
+      # Docker Desktop's VM keeps vm.max_map_count below what Elasticsearch checks for; fine for a local server
+      SONAR_ES_BOOTSTRAP_CHECKS_DISABLE: "true"
+    ports:
+      - "127.0.0.1:9000:9000"     # this machine only
+    volumes:
+      - sonarqube_data:/opt/sonarqube/data
+      - sonarqube_extensions:/opt/sonarqube/extensions
+      - sonarqube_logs:/opt/sonarqube/logs
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fs http://localhost:9000/api/system/status | grep -q '\"status\":\"UP\"'"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 60s
+    restart: unless-stopped
+
+  # Ruff's findings as JSON for SonarQube (build/ruff.json); --exit-zero: findings are for the report, not a failure
+  ruff:
+    image: ghcr.io/astral-sh/ruff:0.17.6
+    profiles: ["scan"]
+    working_dir: /usr/src
+    volumes:
+      - .:/usr/src
+      - ./build/sonar:/usr/src/build/sonar    # (so the folder is there for the report)
+    command: ["check", "--exit-zero", "--output-format", "json", "-o", "build/sonar/ruff.json"]
+
+  scanner:
+    image: sonarsource/sonar-scanner-cli:12
+    profiles: ["scan"]
+    depends_on:
+      sonarqube:
+        condition: service_healthy
+      ruff:
+        condition: service_completed_successfully
+    environment:
+      SONAR_HOST_URL: http://sonarqube:9000
+      SONAR_TOKEN: ${SONAR_TOKEN:-}      # a token from SonarQube (My Account, Security), in .env or the shell
+    # only what the analysis reads: the whole repository (the venv, the build, Git's LFS store) took the scanner's
+    # report searches minutes to walk. No .git: Git wants to write to it to blame (sonar.scm.disabled)
+    volumes:
+      - ./tools:/usr/src/tools:ro
+      - ./sonar-project.properties:/usr/src/sonar-project.properties:ro
+      - ./build/sonar:/usr/src/build/sonar:ro
+      - scanner_cache:/opt/sonar-scanner/.sonar/cache
+
+volumes:
+  postgresql:
+  sonarqube_data:
+  sonarqube_extensions:
+  sonarqube_logs:
+  scanner_cache:

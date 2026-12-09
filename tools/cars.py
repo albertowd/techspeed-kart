@@ -1,7 +1,9 @@
 """Car definitions shared by the AC and BeamNG converters.
 
 Engine torque is crank torque in Nm (AC power.lut gets it after chain losses).
-Masses include an 80 kg driver for rentals and a 75 kg driver for racing.
+Masses include an 80 kg driver for rentals and a 75 kg driver for racing. The rentals are 140-146 kg without the driver (the
+v1 8 kg less), as GX390 rental karts are: Sodikart's Sport 38 141 kg, IPK's senior rental 140 kg (their spec sheets,
+2026-12-07). They were 110-116 kg, a first guess that left the BeamNG build short of mass for its nodes.
 
 Honda figures (net, as installed with air cleaner and muffler: the performance curves on
 engines.honda.com, read 2000-3600 rpm; above 3600 they fall on at the curves' own rate):
@@ -13,8 +15,9 @@ fitted.
 Rental karts have no gearbox: one chain ratio behind a centrifugal clutch. The engines keep Honda's figures and
 Honda's stock governor setting (no-load 3850 +/- 150 rpm): it starts closing the throttle at 3750 rpm and has it
 shut at 4000 (governed_torque). Everything else that sets the speed is the kart's: drag (an upright adult, the
-bumpers and the protector: CdA 1.0 m2), the chain (88%: a rental chain and worn sprockets; 97% on the league 13hp) and the hard rental tyres'
-rolling resistance (0.025). Fitted to videos of the real karts (2026-11-19): a 9hp tops out at 71-72 km/h alone, held
+bumpers and the protector: CdA 1.0 m2), the chain (88%: a rental chain and worn sprockets; 97% on the league
+13hp) and the hard rental tyres' rolling resistance (0.0216: the 0.025 fitted at the old 190 kg, the same force at
+220). Fitted to videos of the real karts (2026-11-19): a 9hp tops out at 71-72 km/h alone, held
 by drag a little below the governor, and gains at most ~3 km/h in a draft or a bump draft, where the governor stops
 it; the 13hp does ~82 km/h alone in the league videos. That takes a taller sprocket on the bigger engines: 24/65
 (9hp, ~0.0195 km/h per rpm on the 11" rears, governor shut at ~78), 26/65 (11hp), 27/65 (13hp, shut at ~88). Offline
@@ -38,7 +41,7 @@ RENTAL_COMMON = dict(
     governor=(3750, 4000), limiter=4100,
     # the kart's own losses (see the top of the file): air drag (Cd x frontal area, m2) on frontal_area, the
     # chain's efficiency and the tyres' rolling resistance coefficient
-    drag_area=1.0, frontal_area=0.8, chain_eff=0.88, rolling_crr=0.025,
+    drag_area=1.0, frontal_area=0.8, chain_eff=0.88, rolling_crr=0.0216,
     engine_inertia=0.020, cg_height=0.27, front_weight=0.42,
     brake_torque=150, brake_front_share=0.0, fuel_l=4.0, fuel_max=6.0,
     tyre_grip=0.93,                    # harder rental compound
@@ -47,7 +50,7 @@ RENTAL_COMMON = dict(
 
 CARS = {
     "techspeed_rental_9hp": dict(RENTAL_COMMON,
-        name="Techspeed Rental v2 9hp", engine="Honda GX270", cc=270, mass=190,
+        name="Techspeed Rental v2 9hp", engine="Honda GX270", cc=270, mass=220,
         chain=(24, 65), chain_options=[(22, 65), (23, 65), (24, 65), (25, 65)],
         torque=[(0, 0), (1400, 14.0), (2000, 18.6), (2500, 19.1), (3000, 18.6), (3600, 16.8),
                 (4000, 15.2), (4300, 13.8), (4800, 10.3), (5200, 0)],
@@ -59,14 +62,14 @@ CARS = {
         fuel_consumption=0.00070,
         bhp="9hp", top_kmh="~72"),
     "techspeed_rental_11hp": dict(RENTAL_COMMON,
-        name="Techspeed Rental v2 11hp", engine="Honda GX340", cc=337, mass=195,
+        name="Techspeed Rental v2 11hp", engine="Honda GX340", cc=337, mass=225,
         chain=(26, 65), chain_options=[(24, 65), (25, 65), (26, 65), (27, 65)],
         torque=[(0, 0), (1400, 19.0), (2000, 24.7), (2500, 26.0), (3000, 24.5), (3600, 21.3),
                 (4000, 19.0), (4300, 17.0), (4800, 12.6), (5200, 0)],
         fuel_consumption=0.00078,                 # a full tank ~50 min
         bhp="11hp", top_kmh="~78"),
     "techspeed_rental_13hp": dict(RENTAL_COMMON,
-        name="Techspeed Rental v2 13hp", engine="Honda GX390", cc=389, mass=196,
+        name="Techspeed Rental v2 13hp", engine="Honda GX390", cc=389, mass=226,
         chain=(27, 65), chain_options=[(25, 65), (26, 65), (27, 65), (28, 65)],
         # Honda's gross curve (9.6 kW, the engine's "13 hp"), not the net one the other two use: the videos of the
         # rental 13hp (the user, 2026-11-20) show ~81 km/h at the end of a straight alone and ~84 in a draft; on the net

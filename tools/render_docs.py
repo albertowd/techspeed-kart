@@ -10,7 +10,6 @@ first screen with the Techspeed badge and a caption. The liveries it shows are p
 import os
 import sys
 
-import bpy
 from PIL import Image
 
 HERE = os.path.dirname(os.path.abspath(__file__))

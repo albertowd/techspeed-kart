@@ -36,10 +36,14 @@ SIZE = 2048
 
 SKINS = {
     "racing": {
-        "01_techspeed_red":   dict(number="1", base=(14, 14, 16), main=(200, 16, 22), accent=(232, 150, 52), plate=(250, 232, 20), num=(10, 10, 10)),
-        "07_techspeed_blue":  dict(number="7", base=(12, 16, 40), main=(25, 70, 190), accent=(240, 190, 40), plate=(250, 250, 250), num=(12, 16, 40)),
-        "23_techspeed_white": dict(worn=True, number="23", base=(235, 235, 235), main=(200, 16, 22), accent=(20, 20, 22), plate=(250, 232, 20), num=(10, 10, 10)),
-        "44_techspeed_green": dict(worn=True, number="44", base=(14, 14, 16), main=(20, 140, 60), accent=(230, 230, 230), plate=(250, 232, 20), num=(10, 10, 10)),
+        "01_techspeed_red":   dict(number="1", base=(14, 14, 16), main=(200, 16, 22), accent=(232, 150, 52),
+                                  plate=(250, 232, 20), num=(10, 10, 10)),
+        "07_techspeed_blue":  dict(number="7", base=(12, 16, 40), main=(25, 70, 190), accent=(240, 190, 40),
+                                  plate=(250, 250, 250), num=(12, 16, 40)),
+        "23_techspeed_white": dict(worn=True, number="23", base=(235, 235, 235), main=(200, 16, 22), accent=(20, 20, 22),
+                                  plate=(250, 232, 20), num=(10, 10, 10)),
+        "44_techspeed_green": dict(worn=True, number="44", base=(14, 14, 16), main=(20, 140, 60), accent=(230, 230, 230),
+                                  plate=(250, 232, 20), num=(10, 10, 10)),
     },
 }
 
@@ -135,14 +139,13 @@ def livery(sc, skin, out_path):
     img = Image.new("RGBA", (SIZE, SIZE), skin["base"] + (255,))
     base, main, acc = skin["base"], skin["main"], skin["accent"]
     white = (245, 245, 245)
-    rental = sc.family == "rental"
 
     # ---------------- nose (u = viewer's left->right from the front, v rows along the profile)
     pn = sc.panels["nose"]
     P = Panel(img, ATLAS["nose"], pn["u"], pn["v"])
     rows = pn["rows"]
     P.fill(base)
-    vtop0, vtop1, vfront = rows[3], rows[6], rows[9]
+    vtop1, vfront = rows[6], rows[9]
     for s in (-1, 1):
         # red side wings with an orange swoosh
         P.poly([(s * 0.20, rows[0]), (s * 0.52, rows[0]), (s * 0.52, rows[-1]), (s * 0.30, rows[-1]),
@@ -315,7 +318,6 @@ def _grad_poly(P, pts, c0, c1, u0, u1):
     box = mask.getbbox()
     if not box:
         return
-    w = box[2] - box[0]
     xs = np.arange(box[0], box[2])
     t = np.clip((xs - x0) / ((x1 - x0) or 1), 0, 1)
     row = np.array([_mix(c0, c1, k) for k in t], np.uint8)
@@ -414,7 +416,7 @@ def _nose_fleet(img, sc, v1):
             P.poly([(s * 0.21, r(2.6)), (s * 0.59, r(2.2)), (s * 0.59, r(8.6)), (s * 0.40, r(8.6)),
                     (s * 0.30, r(6.0)), (s * 0.21, r(4.4))], RED)
             P.poly([(s * 0.34, r(3.0)), (s * 0.40, r(3.0)), (s * 0.50, r(8.6)), (s * 0.44, r(8.6))], BLACK)
-            for k, off in enumerate((0.0, 0.035)):
+            for _k, off in enumerate((0.0, 0.035)):
                 a = 0.47 + off
                 P.poly([(s * a, r(3.4)), (s * (a + 0.02), r(3.4)), (s * (a + 0.06), r(5.6)), (s * (a + 0.02), r(7.6)),
                         (s * a, r(7.6)), (s * (a + 0.04), r(5.6))], GOLD)
@@ -456,7 +458,7 @@ def _pods_fleet_v1(img, sc):
         P.fill(BLACK)
         f = pd["front"]
         u0, u1 = sorted((f * pd["y"][0], f * pd["y"][1]))
-        zb, zt = pd["z"]
+        _zb, zt = pd["z"]
         red = zt - 0.035
         P.poly([(u0 - 0.02, red), (u1 + 0.02, red), (u1 + 0.02, pd["v"][1]), (u0 - 0.02, pd["v"][1])], RED)
         P.poly([(u0 - 0.02, red - 0.006), (u1 + 0.02, red - 0.006), (u1 + 0.02, red - 0.003),
@@ -481,8 +483,8 @@ def _panel_fleet(img, sc, skin, v1):
         a = np.asarray(im).astype(int)
         yel = (np.abs(a - np.array([244, 194, 64])).sum(2) < 30)
         H, W = yel.shape
-        rows = np.where(yel[: H // 2].sum(1) > W * 0.3)[0]
-        cols = np.where(yel[rows[0]: rows[-1] + 1].sum(0) > (rows[-1] - rows[0]) * 0.5)[0]
+        rows = np.nonzero(yel[: H // 2].sum(1) > W * 0.3)[0]
+        cols = np.nonzero(yel[rows[0]: rows[-1] + 1].sum(0) > (rows[-1] - rows[0]) * 0.5)[0]
         (mu0, mu1), (mv0, mv1) = m["u"], m["v"]
         U = lambda x: mu0 + (mu1 - mu0) * x / (W - 1)                # noqa: E731
         V = lambda y: mv1 - (mv1 - mv0) * y / (H - 1)                # noqa: E731
@@ -721,12 +723,10 @@ def _pods_fleet(img, sc, skin):
 def _rear_fleet_v2(img, sc, skin):
     pr = sc.panels["rear"]
     P = Panel(img, ATLAS["rear"], pr["u"], pr["v"])
-    rows = pr["rows"]
     P.fill(BLACK)                                          # the rear cover is plain black plastic
     mk = pr["marks"]                                       # kart_model.REAR_ROWS
     # the recess in the middle of the face in its own shadow, darkest at the back (rear.jpg): a wedge from the
     # crease down to the exhaust, matching kart_model's pocket widths row by row, softened
-    from kart_model import REAR_ROWS
     shade = Image.new("L", img.size, 0)
     sd = ImageDraw.Draw(shade)
     cen = min(pr["cols"], key=lambda c: abs(c[0]))[1]
@@ -836,13 +836,53 @@ def _tyre_layers(used):
     rough = 0.52 + 0.30 * tread + 0.14 * shoulder + lowfreq(48, 0.03, 6)
     height = np.zeros((H, W))
     if used:
-        # scuffed: a grey tread with streaks along the tyre and dark marbles of picked-up rubber, fading over the
-        # shoulders (protector-v2-rear-row.jpg)
-        streaks = np.repeat(rng.normal(0, 4.0, (H, 1)), W, 1) + lowfreq(16, 2.0, 7)
-        rgb += ((tread + 0.4 * shoulder) * (13 + streaks))[..., None]
-        blobs = (rng.random((H, W)) < 0.0012) & (tread > 0.5)
-        blob_im = Image.fromarray((blobs * 255).astype(np.uint8)).filter(ImageFilter.MaxFilter(3))
-        rgb[np.asarray(blob_im) > 0] = 15
+        # raced: the rubber stays black (only a tyre left on the shelf goes grey; the user, after a grey used tyre in
+        # game). Close up, a raced slick's tread is worn to an open, granular surface (a KZ's rear tyre on the grid
+        # at Velopark, from the user's onboard video): scrubbed matte, a shade lighter, an even grain of rubber
+        # beads ~0.5-1 mm (+-6% in tone) with darker pits between them over ~6% of it, faint streaks along the tyre
+        # where it slid, grit and dry grass picked up in pale specks; and marbles, pellets of picked-up rubber,
+        # black and tacky, mostly at the tread's edges and over the shoulders. No graining ridges
+        scrub = tread + 0.4 * shoulder
+        streaks = np.repeat(rng.normal(0, 1.0, (H, 1)), W, 1) + lowfreq(16, 0.8, 7)
+        rgb += (scrub * (3.0 + 0.5 * streaks))[..., None]
+        rough += 0.06 * scrub
+        beads = lowfreq(3, 1.0, 8)                                          # ~0.6 mm (a texel here is ~0.2 mm)
+        pits = np.clip((lowfreq(5, 1.0, 9) - 1.55) / 0.4, 0, 1) * scrub     # ~6% of the tread
+        rgb *= (1 + 0.07 * beads * scrub - 0.35 * pits)[..., None]
+        height += 0.04 * beads * scrub - 0.08 * pits
+        rough += 0.04 * pits
+        edges = np.exp(-((mirror - TYRE_V_TREAD) / 0.035) ** 2)[:, None] * np.ones((1, W))
+        where = 0.0007 * (0.12 * tread + edges + 0.5 * shoulder)
+        cy, cx = np.nonzero(rng.random((H, W)) < where)
+        marble = Image.new("L", (W, H), 0)          # each lump a few overlapping blobs, mostly small, its own shade
+        md = ImageDraw.Draw(marble)
+        for y, x, r in zip(cy, cx, 1.2 + rng.gamma(2.0, 0.9, len(cy))):
+            shade = int(rng.uniform(150, 255))
+            for _ in range(rng.integers(1, 4)):
+                bx, by = x + rng.normal(0, r * 0.6), y + rng.normal(0, r * 0.4)
+                rx, ry = r * rng.uniform(0.6, 1.4), r * rng.uniform(0.5, 1.0)
+                for dx in (-W, 0, W):                                       # wrap round the seam
+                    if -rx < bx + dx < W + rx:
+                        md.ellipse([bx + dx - rx, by - ry, bx + dx + rx, by + ry], fill=shade)
+        mb = np.asarray(marble.filter(ImageFilter.GaussianBlur(0.8)), float) / 255
+        lit = np.clip(np.roll(mb, 2, 0) - mb, 0, 1)                         # a lighter rim on their top side
+        rgb = rgb * (1 - mb[..., None]) + 13.0 * mb[..., None] + (lit * 7.0)[..., None]
+        rough = rough * (1 - mb) + 0.55 * mb
+        # grit and dry grass stuck in the tread: small pale specks, a few longer slivers, sparse
+        grit = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+        gd = ImageDraw.Draw(grit)
+        cy, cx = np.nonzero(rng.random((H, W)) < 0.00012 * (tread + 0.3 * shoulder))
+        tones = ((112, 108, 100), (132, 126, 114), (92, 90, 86), (122, 118, 100))    # dust grey, sand, straw
+        for y, x in zip(cy, cx):
+            rx, ry = rng.uniform(1.5, 6.0), rng.uniform(0.8, 2.0)    # flakes, smeared round the tyre
+            c = tones[rng.integers(len(tones))]
+            for dx in (-W, 0, W):
+                if -rx < x + dx < W + rx:
+                    gd.ellipse([x + dx - rx, y - ry, x + dx + rx, y + ry], fill=c + (int(rng.uniform(140, 210)),))
+        ga = np.asarray(grit.filter(ImageFilter.GaussianBlur(0.6)), float)
+        a = ga[..., 3:] / 255
+        rgb = rgb * (1 - a) + ga[..., :3] * a
+        rough = rough * (1 - a[..., 0]) + 0.85 * a[..., 0]
     else:
         # new: one thin red line on the tread, a little to the inner side, and the mould's skin a touch glossier
         y = row(TYRE_LINE_V)
@@ -869,7 +909,7 @@ def _tyre_layers(used):
 
     def text(s, font, px, u, v, outer_side, spacing=0):
         f = ImageFont.truetype(font, px)
-        x0, y0, x1, y1 = f.getbbox(s)
+        _x0, y0, _x1, y1 = f.getbbox(s)
         tw = int(f.getlength(s) + spacing * (len(s) - 1))
         lab = Image.new("L", (tw + 8, y1 - y0 + 8), 0)
         ld = ImageDraw.Draw(lab)
@@ -946,12 +986,16 @@ def tyre(out_path, used=False, maps=False):
     (the same on the front and rear tyres). Black rubber with moulded relief: raised lettering, a rim line ridge
     and fine rings by the rim, the parting line round the sidewall, wear indicator holes on the shoulders; two
     cream MG badges printed near the outer shoulder and a barcode label by the rim. Satin sidewalls, a matte tread.
-    New tyres carry one thin red line on the tread, slightly to the inner side; used tyres have none and a scuffed
-    grey tread with streaks of picked-up rubber (protector-v2-rear-row.jpg). With maps, the surface maps beside it
-    (_surface_maps: tyre_rough.png, tyre_nrm.png, tyre_maps.png; shared by the new and used tyres)."""
+    New tyres carry one thin red line on the tread, slightly to the inner side; used tyres have none, and a black
+    tread scrubbed matte, grained and marbled, with its own roughness beside it (<name>_rough.png). With maps, the
+    surface maps beside it (_surface_maps: tyre_rough.png, tyre_nrm.png, tyre_maps.png; the normals shared by the new
+    and used tyres)."""
     rgb, height, rough = _tyre_layers(used)
     im = Image.fromarray(np.clip(rgb, 0, 255).astype(np.uint8)).resize((2048, 512), Image.LANCZOS)
     im.save(out_path)
+    if used:            # its own shine, grained and marbled (the colour textures' alpha in AC: export_ac.tyre_colour)
+        rm = Image.fromarray(np.clip(rough * 255, 0, 255).astype(np.uint8)).resize((2048, 1024), Image.BOX)
+        rm.save(out_path[:-4] + "_rough.png")
     if maps:
         hm = np.asarray(Image.fromarray(height.astype(np.float32)).resize((2048, 1024), Image.BOX), float)
         rm = np.asarray(Image.fromarray(rough.astype(np.float32)).resize((2048, 1024), Image.BOX), float)
@@ -1096,7 +1140,7 @@ def recoil_cover(out_path):
     img = Image.new("RGB", (n, n), (185, 16, 20))
     d = ImageDraw.Draw(img)
     c = n / 2
-    for ring, (r0, r1, count, wdeg) in enumerate(((0.30, 0.44, 36, 4.0), (0.18, 0.28, 24, 5.0))):
+    for _ring, (r0, r1, count, wdeg) in enumerate(((0.30, 0.44, 36, 4.0), (0.18, 0.28, 24, 5.0))):
         for k in range(count):
             a = 2 * math.pi * k / count
             da = math.radians(wdeg) / 2

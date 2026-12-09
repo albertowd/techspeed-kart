@@ -208,8 +208,9 @@ def write(k, path):
     open(path, "wb").write(bytes(out))
 
 
-def walk(n, depth=0, parent=np.eye(4)):
+def walk(n, depth=0, parent=None):
     """Yield (node, depth, world matrix)."""
+    parent = np.eye(4) if parent is None else parent
     world = (n.matrix @ parent) if n.cls == 1 else parent
     yield n, depth, world
     for c in n.children:

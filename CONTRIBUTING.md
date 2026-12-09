@@ -12,6 +12,7 @@ For what the mod is and how to install it, see the [README](README.md).
 | `references/` | Photos and videos of the real karts the model is made from, and the GoKart 0.5c mod archive (`GoKart_0.5c.7z`, whose sound banks the Assetto Corsa karts use; downloaded from [overtake.gg](https://www.overtake.gg/threads/gokart.138738/); replace it here when GoKart is updated there). |
 | `docs/` | The pictures in the README, which the overtake.gg page uses too, and `social_preview.jpg`, the repository's picture on GitHub (Settings, Social preview). |
 | `overtake/` | The overtake.gg description; its `Version:` line is the mod's version. `CHANGELOG.md`, in the root folder, lists what changed in each version. |
+| `video/` | The comparison videos: each track's storyboard (`<name>.toml`), and the camera players the recorder puts in each game (an Assetto Corsa app and a BeamNG.drive mod). See [The comparison video](#the-comparison-video). |
 | `.github/workflows/` | The release build, from a version tag on `main`. |
 
 The `.blend`, `.fbx`, `.kn5`, `.dds` and `.7z` files and the source textures are stored with Git LFS. Install
@@ -65,8 +66,82 @@ runs only for a release, which carries the full fleets (see [Making a release](#
 | Techspeed Rental v1 11hp | `techspeed_rental_v1_11hp` | `rental_v1_11hp` |
 | Techspeed Rental v1 13hp | `techspeed_rental_v1_13hp` | `rental_v1_13hp` |
 
-Engine curves, weights, gearing, brakes, fuel and tyre grip are in `tools/cars.py`. The racing kart's definitions stay
+Engine curves, weights, gearing, brakes, fuel and tyre grip are in `tools/cars.py`. The setup each game offers is
+in the converters: AC's setup screen in `export_ac.setup_adjustments` (brake power, front camber and toe, and the
+anti-roll bars that stand in for the chassis' and the rear axle's flex, in the formats of Kunos' sample car
+`sdk/dev/content/cars/formula_k`), BeamNG's tuning menu in the jbeam `variables` of `export_beamng`'s chassis and
+engine parts. Every setting starts at the kart's own value. The racing kart's definitions stay
 there too but it isn't built for now (`cars.BUILD_VARIANTS`).
+
+## The comparison video
+
+A video of about a minute for each track (Velopark and Tarumã) compares the karts in Assetto Corsa and BeamNG.drive:
+the start, corners and the lap's end, by day and by night, then an orbit round the track as day turns to night (the
+spins wait for laps driven by hand). It is made in four steps:
+
+- `video/<name>.toml`, one for each track (`velopark`, `taruma`): the scenes in order (place on the lap, time of day,
+  camera, side by side or slider, which game is heard) and the cameras (the kart's onboard ones, orbits round the kart
+  or the track, flythroughs along the lap). `python tools/video_storyboard.py <name>` checks it against the layout's
+  AI line, numbers the lap's corners, and writes `build/video/<name>/storyboard.png` (the map and the timeline, to
+  look at after every change) and `build/video/<name>/storyboard.json` (what the games' camera players will read).
+- `python tools/video_assets.py`: the pictures laid over the footage, into `build/video/assets/`: the games' logos,
+  taken from the games installed on this computer (Kunos' and BeamNG's trademarks: never committed), and the sound
+  on and off icons, drawn by the script.
+- `python tools/video_record.py <name> ac|beamng day|night`: one run of the scenes in one game, recorded with OBS
+  (its WebSocket server on; the recorder reads its password from OBS's settings), into `build/video/<name>/takes/`.
+  Record AC's runs first: BeamNG's kart follows AC's lap, on AC's pedals. The game is kept in front while OBS records
+  the screen; leave the computer alone for the two minutes or so of each run. BeamNG's own HDR wants a paper white of
+  80 nits (at its default 250, its daylight records far too bright); the recorder checks it. Steam's popups (a friend
+  starting a game) are recorded too: set Steam's friends to Do Not Disturb first.
+  The sky is the same in both: AC gets the track's place from its geotags (as Content Manager hands them to Custom
+  Shaders Patch), its north from each layout's `data/lighting.ini` (the track editor writes it; without it CSP's
+  sun is half way round), and its hours from UTC (`utc_offset` in `[video]`, or the longitude's nearest hour); BeamNG's level
+  has the place from the editor, and the recorder gives it the day AC's run was on, so the moon is the same too.
+  Between takes, wait a couple of minutes before launching the next game. AC is closed from its app at the end of a run,
+  and killed only if it doesn't close. Windows froze three times (only the mouse still moving) when an AC killed at
+  the end of a take was followed straight away by another launch. The recorder starts `tools/video_watch.py`, which
+  logs the games, OBS, the audio engine and the graphics card every second to `build/video/watch/<date>.log`. It
+  refuses to launch a game while one is stuck closing (exited but still listed): restart Windows then. To also keep
+  Windows' own trace of the minutes before a hang, run `tools/dev/hang_trace.ps1` in an administrator's PowerShell
+  before recording.
+- `python tools/video_compose.py <name>`: the video from the four takes, `build/video/<name>/<name>.mp4` (HEVC 10 bit,
+  HDR HLG, as OBS records), and `<name>_frames.jpg`, the middle of every scene, to look at. `--preview` makes a third
+  of the size, quicker. It needs ffmpeg (on the PATH, in FFMPEG, or `pip install imageio-ffmpeg`).
+
+## Linting and SonarQube
+
+The tools' Python is linted with [Ruff](https://docs.astral.sh/ruff/), set up in `pyproject.toml`: pyflakes,
+pycodestyle and bugbear (unused and shadowed names, repeated dict keys, mutable defaults), with a few of pylint's
+checks as Ruff runs them: pylint's errors, `open()` in text mode always given `encoding=` (Windows otherwise writes
+its ANSI code page), `subprocess.run` always given `check=`, and names unpacked but unused marked with a leading `_`.
+Lines are 120 columns and may run to 140.
+
+Ruff runs before every commit, and a commit with findings stops; set it up once per clone:
+
+```
+.venv\Scripts\pip install -r requirements-dev.txt
+.venv\Scripts\pre-commit install    # the hook (.pre-commit-config.yaml), beside Git LFS's own
+.venv\Scripts\ruff check            # by hand, any time; --fix for what it can mend itself
+```
+
+On GitHub it runs only for a release, as the first job of `.github/workflows/build.yml`: with findings, the release
+stops there, before anything is built or published. Ruff's version is pinned in three places that must agree:
+`requirements-dev.txt`, `.pre-commit-config.yaml` and `docker-compose.yml`.
+
+`docker-compose.yml` runs a [SonarQube](https://www.sonarsource.com/products/sonarqube/) Community Build on this
+machine (http://localhost:9000, with a Postgres for its data), for a deeper scan of `tools/` with Ruff's findings
+alongside SonarQube's own (`sonar-project.properties`):
+
+```
+docker compose up -d --wait           # the server (the first start takes a minute or two)
+docker compose run --rm scanner       # Ruff's report into build/sonar, then the scan (about a minute)
+docker compose down                   # stop it; the results stay in the volumes (down -v deletes them)
+```
+
+The scanner needs a token: log in as admin (admin the first time; it asks for a new password), create one under
+My Account, Security (Global Analysis Token), and put it in a `.env` file beside `docker-compose.yml` as
+`SONAR_TOKEN=<token>` (`.env` is ignored by Git). The scanner sees `tools/` only, not `.git`, so SonarQube shows no
+blame (`sonar.scm.disabled`).
 
 ## Making a release
 
@@ -77,6 +152,7 @@ Every release follows these rules; don't tag until all three hold:
    `[Unreleased]` above it and the compare links at the bottom pointing to the new tag. Only finished work goes in:
    what is half done or doesn't work yet goes back to `TODO.md`, not into the release notes. One line per change,
    written for the players, each said once (a fix to something new in the same release is not a line of its own).
+   Each line short and plain, within the linter's 140 columns: what the players see or feel, not how it was made.
 2. **Every picture is up to date.** Render them again from the release's sources and look at each one: they must
    show the karts as they ship. `python tools/render_docs.py` makes the screens, the livery grid and the social
    preview in `docs/`; `python tools/techspeed_brand.py` the logos in `source/logos/`. Upload the new social preview
@@ -114,7 +190,8 @@ expect:
   `PART_PROTECTOR_FRONT`, `_LEFT`, `_RIGHT` and `_REAR`. Each is its own set of meshes in every game. In BeamNG.drive
   each is its own flexbody: the plastics (nose, front panel, pods, rear cover) on nodes of their own taken from the
   part's mesh, hung on breakable mounts (one break group per part); the protector's sections the same way, on stiff
-  mounts (the frame keeps its own ring of protector nodes for the crash structure); the seat and engine on the
+  mounts (the frame keeps its own ring of protector nodes for the crash structure) and welded to each other where
+  they meet (`SEAM_*`: breakable beams, so a section still comes off alone); the seat and engine on the
   frame's nodes. A new part joins a group by the
   start of its name.
 - Material names are the keys of `tools/materials.py`; add a new material there.
@@ -144,7 +221,7 @@ wordmark's face (Orbitron, `tools/fonts/`, OFL), and `python tools/techspeed_bra
 
 `tools/export_ac.py` writes the kn5 models (`tools/kn5.py` reads and writes them), the collider and the data files.
 `tools/ac_driver.py` seats AC's own driver (`driver_80`) in the kart: it writes the posture and the steering animation
-from the driver's bones, kept in `tools/driver_80_skeleton.json` (refresh it from the game with
+from the driver's bones (`driver3d.ini` hides the helmet and face from the cockpit camera, `export_ac.DRIVER_HIDDEN`), kept in `tools/driver_80_skeleton.json` (refresh it from the game with
 `python tools/dev/driver_skeleton.py`). Things that only work with Custom Shaders Patch:
 
 - `car.ini` uses CSP's extended physics (`[HEADER] VERSION=extended-2`): only then does CSP run the car physics script
@@ -157,31 +234,53 @@ from the driver's bones, kept in `tools/driver_80_skeleton.json` (refresh it fro
 - AC's AI plans its fuel and pit stops from `data/fuel_cons.ini` (`KM_PER_LITER`), not from `car.ini`'s
   `CONSUMPTION`; `export_ac` works it out from the consumption. Without it the AI reckoned a tank lasted one lap,
   pitted on lap 1 and was marked retired. AC's `log.txt` shows the plan (`Max laps with max fuel`).
-- A new tyre's red line wears off: AC keeps a tyre's texture all session, so the car script `extension/tyres.lua`
-  swaps the tyres' textures for the next stage of wear (`export_ac.TYRE_WEAR_KM`, the last one the used tyre) as the
-  kart covers the distance, and starts again on new tyres. The worn-tyre liveries are left alone.
+- A new tyre's red line wears off: AC keeps a tyre's texture all session, so the model carries a hidden copy of each
+  tyre per stage of wear (material `tyre_wear_N`, in LODs A and B; `export_ac.TYRE_WEAR_KM`, the last one the used
+  tyre), and the car script `extension/tyres.lua` shows the next one as the kart covers the distance, and the new tyre
+  again on new tyres. The worn-tyre liveries are left alone. The far LODs keep the new tyre (material `tyre_far`).
+  Swapping the tyres' textures from the script instead (`setMaterialTexture`) lost CSP's wet look on the worn tyre.
 
 Each AC kart has four levels of detail (`export_ac.AC_LODS`, listed in `data/lods.ini`): the full model up to 12 m,
 then `_LOD_B` (to 40 m), `_LOD_C` (to 150 m) and `_LOD_D`. `blender_bridge.collect` bakes them from the same source:
 Subdivision levels lowered, Bevels left out in the far ones, small parts and loose pieces (bolts, nuts) dropped, and
-the rest decimated before its Solidify, never under a floor of triangles per part (flat, low-poly mouldings like the
-nose break apart below it). Their meshes are merged per node and material, and the steering wheel's node is
-`STEER_LR`, as in Kunos' LODs. BeamNG.drive vehicles have no mesh LODs (the stock ones carry none either), so the
-same LOD B bake is a second DAE (`tskart_<variant>_light.dae`) and a "Model detail" slot with two parts (full and
-light, `techspeed_detail_<variant>_full` / `_light`) carrying every flexbody and prop; each car has a `_light`
-configuration for AI grids.
+the rest decimated before its Solidify, never over a cap of triangles per part (the v2's side pods are far denser
+than the rest) nor under a floor (flat, low-poly mouldings like the nose break apart below it), with higher floors by
+name for the v1's band and the tyres. Their meshes are merged per node and material, and the steering wheel's node is
+`STEER_LR`, as in Kunos' LODs. The LODs carry no textures: AC takes them from the main model. The main model has the
+cockpit nodes Kunos' cars have: `COCKPIT_HR` holds the seat (CSP treats it as the car's interior) and `COCKPIT_LR`
+LOD B's copy of it, drawn instead beyond `[COCKPIT_HR] DISTANCE_SWITCH` (7 m). Content Manager's car analysis
+(a car's page, More details) grades all of this; the budgets in `AC_LODS` keep LODs B, C and D under the
+45k / 11k / 5k triangles it rates right. BeamNG.drive vehicles have no mesh LODs (the stock ones carry none either), and
+the BeamNG karts have none.
 
-`tools/export_beamng.py` writes the Collada meshes and the jbeam: a rigid steel frame with the driver's weight on the
-seat, spindles that steer about the kingpins, a centrifugal clutch (with BeamNG's own clutch heat), a solid rear axle
-and no gearbox device, and the plastic bodywork as its own light, softly mounted part, so only it shakes. The driver
-camera isn't treated as inside a cabin, so the onboard sound isn't muffled.
+`tools/export_beamng.py` writes the Collada meshes and the jbeam: a rigid steel frame, spindles that steer about the kingpins, a centrifugal clutch (with BeamNG's own clutch heat), a solid rear axle
+and no gearbox device, and the plastic bodywork as its own light, softly mounted part, so only it shakes. The driver is the
+game's own seat occupant (BeamNG 0.40's `occupant_generic`, in the chassis's `seat_occupant_FL` slot): the player
+sits in when driving, 89 kg by default (set in the pause menu's vehicle configuration, Occupants), and AI karts run
+empty unless a dummy occupant is put in. So the jbeam's mass is the kart's without its driver (`cars.py`'s mass less
+`DRIVER_MASS`), and every frame node keeps `FRAME_NODE_MIN` (the truss nodes `TRUSS_NODE_MIN`, the truss over
+the rear axle `AXLE_TRUSS_MIN`, the heavy nodes their extras on top): a beam is only as stiff as its nodes' mass allows at
+the 2 kHz step. The seat nodes the occupant hangs on keep `OCCUPANT_NODE_MIN`: the occupant's tie beams are damped
+hard and stiffen once it is pressed into the seat, and on lighter nodes the kart blew up in game after a hop.
+It has no rigifier (the optional frame node behind the seat): a high reset's drop let the occupant pull that
+node out of the frame. What the kart's mass can't cover would come off the engine's
+share on its rails (`ENGINE_MOUNT`, beside the rear axle; the export prints how much stays). The mass to spare
+is sloped rearwards so that, with the game's 89 kg occupant, the front wheels carry `cars.py`'s `front_weight`
+as near as it allows (the export prints it: ~45% on the v2, ~46% on the v1 against 42%; the knuckles' and
+steering's minimum masses keep it from going lower). The wheels are
+light (`WHEEL_SCALE`, their springs and dampers scaled alike), the rim's nodes twice that (`RIM_MASS`: on lighter
+ones the rims blew up hitting a tyre wall); at the stock tyre's node masses the four took 30 kg. `occupant_slot` lays the occupant back so its camera is
+the kart's eye; its camera counts as inside, and `cabinFilterCoef` 0 keeps the onboard sound unmuffled.
+The cameras fixed on the kart are one list for both games, `kart_model.ONBOARD_CAMERAS` (AC's F6 views and
+BeamNG's onboard ones). BeamNG aims each through three light nodes of its own, the eye, one behind it and
+one above (its onboard cameras' `rotation` option spins them), on beams scaled to the driver camera's.
 
 BeamNG's tyres roll far harder than `cars.py`'s `rolling_crr` (the kart's small, stiff tyres lose energy on every
-tread node that lands: ~230 N for the four at 72 km/h against 47 N). So the BeamNG build keeps each kart's top speed
+tread node that lands: ~190 N for the four at 72 km/h against 47 N). So the BeamNG build keeps each kart's top speed
 from the `cars.py` model (the one AC runs) rather than its losses: the four tyres' drag against speed is
 `export_beamng.BNG_TYRE_DRAG` (measured with `tools/dev/bng_wheel_roll.py --drag`; measure again after changing the
 tyres), the air drag is one CdA for every rental (`bng_drag_scale`: as much as the 9hp can carry with no chain loss
-left, 0.33 m2 now) and each engine's chain loss (`torqueLossCoef`) makes up the rest at its top speed. The export
+left, 0.46 m2 now) and each engine's chain loss (`torqueLossCoef`) makes up the rest at its top speed. The export
 prints each engine's top speed and chain loss.
 
 `tools/export_evo.py` (run on its own, not by `build_all.py` yet) is the first stage of an Assetto Corsa EVO version:
@@ -214,10 +313,17 @@ the physics from the SkipBarber's, with stand-in tyres (see TODO.md).
 
 ## Checks and photo tools
 
-- `tools/dev/bng_step_check.py`: the BeamNG chassis' stability (every build should report `OK` for both).
+- `tools/dev/bng_step_check.py`: the BeamNG chassis' stability (every build should report `OK` for both). Also run it
+  with `--lowpass --occupant` and `--lowpass --occupant --limit`: the game's occupant seated, and pressed hard into the
+  seat (its bounded beams at their limits).
 - `tools/dev/bng_stability.py`: jbeam nodes too light for their beams.
+- `tools/dev/bng_probe.lua`: built into the BeamNG kart with `KART_PROBE=1`; when the kart goes unstable in game it
+  writes the fastest nodes and most stretched beams of the frames before to `beamng.log` (`techspeed_probe`).
 - `tools/dev/bng_wheel_roll.py`: a BeamNG wheel rolled on a flat floor and over a kerb (it must roll true and stay on
-  the rim); `--drag` prints the four tyres' rolling drag against speed for `export_beamng.BNG_TYRE_DRAG`.
+  the rim); `--drag` prints the four tyres' rolling drag against speed for `export_beamng.BNG_TYRE_DRAG`; `--shake`
+  runs the rear tyre over a rumble strip and spinning, and prints how far its tread ring goes out of round.
+- `tools/dev/bng_tyre_load.py`: a BeamNG tyre's squash under load; `--lateral` drags its contact sideways and along the
+  road (its stiffness, and how far the tread moves on the rim).
 - `tools/dev/check_clearance.py`: the seat stays at least 2 cm from the engine and radiator parts.
 - `tools/dev/check_tube_ends.py <variant>`: tube ends that touch nothing (a tube stopping short in the air).
 - `tools/dev/check_faces.py <variant>`: parts the games would draw inside out (AC and BeamNG draw only the front of
@@ -240,23 +346,24 @@ the physics from the SkipBarber's, with stand-in tyres (see TODO.md).
 
 ## Tested in game
 
-- Assetto Corsa: the rentals drive at Techspeed Velopark: cockpit cameras, steering, the pedals and the driver's feet
-  (with Custom Shaders Patch). CSP loads the car physics script, the tyres change with the rain, and a new tyre's red
-  line wears off.
-- BeamNG.drive 0.40: the rentals drive, with the pedals moving and the previews in the vehicle selector.
-- Not yet seen in game: the driver's new posture in Assetto Corsa, the 36 fleet liveries, the onboard sound in both
-  games, the clutch heat, the AI's fuel plan with `fuel_cons.ini`, and the latest bodywork (nose, left pod,
-  ballast box).
+- Assetto Corsa: the rentals drive at Techspeed Velopark and Tarumã, raced by the AI for the comparison videos:
+  cockpit and F6 cameras, steering, the driver's posture, the pedals and the driver's feet (with Custom Shaders
+  Patch). CSP loads the car physics script, the tyres change with the rain, and a new tyre's red line wears off.
+- BeamNG.drive 0.40: the rentals drive at both tracks, with the game's driver in the seat, the pedals moving, the
+  onboard cameras and the previews in the vehicle selector.
+- Not yet seen in game: the 36 fleet liveries, the onboard sound in both games, the clutch heat, the AI's fuel plan
+  with `fuel_cons.ini`.
 
 ## Known gaps
 
 - The Assetto Corsa sounds come from GoKart 0.5c; ask its authors before releasing them. BeamNG.drive uses the game's
   three-cylinder engine samples.
 - The physics are matched to videos of the real karts, not yet tuned by driving.
-- BeamNG.drive's karts carry less air drag than AC's to make up for its tyres' rolling losses (see the converters),
-  so they gain little from a draft and coast down quicker.
+- BeamNG.drive's karts carry less air drag than AC's (0.46 m2 against 1.0) to make up for its tyres' rolling losses
+  (see the converters), so they gain less from a draft and coast down quicker.
 - In BeamNG.drive the fuel burn comes from the engine's power and efficiency, so a tank lasts ~3 hours instead of the
   real ~45-55 minutes.
 - In BeamNG.drive, the steering wheel's direction and the driver camera still need a look.
-- BeamNG.drive's damage (parts denting and tearing off) and light models are not yet seen in game; the break
-  forces (`PART_MOUNT_BREAK`, `PROTECTOR_BREAK`) are first guesses. The AC LODs are not yet seen in game.
+- BeamNG.drive's seat occupant is a torso and head with no arms or legs. Its damage (parts denting and tearing off)
+  is not yet seen in game; the break forces (`PART_MOUNT_BREAK`, `PROTECTOR_BREAK`) are first guesses. The AC LODs
+  are not yet seen in game.

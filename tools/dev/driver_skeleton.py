@@ -39,7 +39,7 @@ def main():
             walk(c, parent)
 
     walk(k.root, -1)
-    json.dump(dict(source="content/driver/driver_80.kn5", bones=bones), open(OUT, "w"), indent=1)
+    json.dump(dict(source="content/driver/driver_80.kn5", bones=bones), open(OUT, "w", encoding="utf-8"), indent=1)
     print("wrote %s: %d bones" % (OUT, len(bones)))
 
 

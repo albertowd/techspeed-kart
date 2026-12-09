@@ -24,7 +24,7 @@ KNUCKLE = ("sa", "wf", "wr", "ku", "kd", "kf", "rk")    # node prefixes free to 
 def assemble(path, part):
     jb = json.load(open(path, encoding="utf8"))[part]
     pos, names, idx = [], [], {}
-    for r, o in bm.rows(jb["nodes"]):
+    for r, _o in bm.rows(jb["nodes"]):
         idx[r[0]] = len(pos)
         pos.append(np.array(r[1:4], float))
         names.append(r[0])
@@ -84,7 +84,7 @@ def main():
     n = len(pos)
     K = stiffness(pos, beams)
     moving = {i for i, nm in enumerate(names) if nm.startswith(KNUCKLE)}
-    for a1, a2, tread, hub in wheels.values():
+    for _a1, _a2, tread, hub in wheels.values():
         moving |= set(tread) | set(hub)
     dof = [3 * i + j for i in sorted(moving) for j in range(3)]
     Kf = K[np.ix_(dof, dof)]

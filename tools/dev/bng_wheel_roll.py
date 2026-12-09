@@ -10,6 +10,9 @@ rest lengths times precompression. The floor stops tyre nodes and grips them wit
     python tools/dev/bng_wheel_roll.py                 # front and rear wheels of the built rental kart
     python tools/dev/bng_wheel_roll.py --pigeon        # the stock pigeon race tyre, for comparison
     python tools/dev/bng_wheel_roll.py --drag          # the four tyres' rolling drag against speed
+    python tools/dev/bng_wheel_roll.py --shake         # the rear tyre on a rumble strip and spinning up (the rim
+                                                       # driven 2x faster than the kart): how far the tread ring
+                                                       # goes out of round (the user: it deforms a lot in game)
 
 Rolling drag is what the floor's friction pushes back on the tread in steady rolling: the axle carries the wheel
 at a fixed speed, so in the late half of the run the mean of it is the force the kart has to push the wheel with.
@@ -39,9 +42,16 @@ def kerb(height=0.03, period=0.25, start=1.0, count=8):
     return h
 
 
+def turn(axis, a):
+    """Rotation matrix by a about axis (right-handed)."""
+    k = np.array([[0, -axis[2], axis[1]], [axis[2], 0, -axis[0]], [-axis[1], axis[0], 0]])
+    return np.eye(3) + math.sin(a) * k + (1 - math.cos(a)) * k @ k
+
+
 def simulate(w, n1, n2, load, speed=8.0, seconds=1.5, mu=1.0, report=True, label="", side=0.0, drop=0.0,
-             bumps=None):
-    """bumps: kerb() profile laid on the floor (None: flat)."""
+             bumps=None, drive=None):
+    """bumps: kerb() profile laid on the floor (None: flat). drive: the rim turned at drive times the rolling speed,
+    as the engine's torque spins a rear wheel (None: free to spin)."""
     # lay the axle along +y at a fixed height so the wheel rolls along +x
     half = np.linalg.norm(np.asarray(n2, float) - np.asarray(n1, float)) / 2
     S = tl.setup(w, (0, -half, 0.3), (0, half, 0.3))
@@ -83,7 +93,6 @@ def simulate(w, n1, n2, load, speed=8.0, seconds=1.5, mu=1.0, report=True, label
     steps = int(seconds / DT)
     rec = []
     drag = []                                     # floor friction on the tread along -x, late half
-    centre0 = x[[0, 1]].mean(0)
     for k in range(steps):
         d = x[B] - x[A]
         L = np.linalg.norm(d, axis=1)
@@ -102,6 +111,10 @@ def simulate(w, n1, n2, load, speed=8.0, seconds=1.5, mu=1.0, report=True, label
         Fp, _ = tl.forces(dict(S, kc=S["kc"] * 0, ke=S["ke"] * 0, free=np.ones(n, bool), centre=x[[0, 1]].mean(0)), x)
         F += Fp
         F[:, 2] -= mass * 9.81
+        if drive is not None:                         # the driven rim moves with the axle: its load goes to the axle
+            hub = ~tire
+            hub[[0, 1]] = False
+            F[[0, 1], 2] += F[hub, 2].sum() / 2
         # floor: stop the node, then Coulomb friction from the impulse it took
         v += DT * F / mass[:, None]
         xn = x + DT * v
@@ -129,7 +142,17 @@ def simulate(w, n1, n2, load, speed=8.0, seconds=1.5, mu=1.0, report=True, label
         v[0, :2] = v[1, :2] = (speed, side)          # side: sideways speed of the axle, as in a slip angle
         vz = v[[0, 1], 2].mean()
         v[0, 2] = v[1, 2] = vz
-        x = x + DT * v
+        if drive is None:
+            x = x + DT * v
+        else:                                         # the rim turned by the axle: rigid, at drive x rolling speed
+            hub = ~tire
+            hub[[0, 1]] = False
+            c_ax = x[[0, 1]].mean(0)
+            wd = drive * omega
+            v[hub] = v[[0, 1]].mean(0) + wd * np.cross(axis, x[hub] - c_ax)
+            x_hub = c_ax + (x[hub] - c_ax) @ turn(axis, wd * DT).T
+            x = x + DT * v
+            x[hub] = x_hub + DT * v[[0, 1]].mean(0)
         if k % 20 == 0:
             c_ax = x[[0, 1]].mean(0)
             relt = x[tire] - c_ax
@@ -140,8 +163,11 @@ def simulate(w, n1, n2, load, speed=8.0, seconds=1.5, mu=1.0, report=True, label
             lat = (relt @ axis).mean()                               # tyre walk along the axle
             # vibration: tyre node motion left after taking out the wheel's spin about the axle
             vib = 0.5 * (mass[tire, None] * (vrel - w_t.mean() * np.cross(axis, rp)) ** 2).sum()
-            rmin = np.sqrt(np.einsum("ij,ij->i", rp, rp)).min()             # tyre squashed towards the rim
-            rec.append((k * DT, c_ax[2] - floor, w_t.mean(), lat, vib, rmin))
+            rr = np.sqrt(np.einsum("ij,ij->i", rp, rp))
+            # kink: a tread node pushed in past its neighbours on the same side of the tyre (they alternate sides),
+            # the dent drawn as a V instead of the tread flattening
+            kink = ((np.roll(rr, 2) + np.roll(rr, -2)) / 2 - rr).max()
+            rec.append((k * DT, c_ax[2] - floor, w_t.mean(), lat, vib, rr.min(), rr.max(), kink))
     rec = np.array(rec)
     if report:
         late = rec[rec[:, 0] > seconds * 0.5]
@@ -150,7 +176,9 @@ def simulate(w, n1, n2, load, speed=8.0, seconds=1.5, mu=1.0, report=True, label
               "vibration %.2f J -> %.2f J, tread closest to the axle %.4f (rim %.4f)"
               % (label, late[:, 1].mean(), R_free, spin, abs(late[:, 3]).max() * 1000, rec[5:25, 4].mean(),
                  late[:, 4].mean(), rec[:, 5].min(), w["hubRadius"]))
-        print("   rolling drag %.1f N (crr %.4f)" % (np.mean(drag), np.mean(drag) / load))
+        print("   rolling drag %.1f N (crr %.4f); the tread ring %.1f mm in to %+.1f mm out of its free radius at worst, "
+              "a node %.1f mm inside its neighbours" % (np.mean(drag), np.mean(drag) / load, (R_free - rec[:, 5].min()) * 1000,
+                                                        (rec[:, 6].max() - R_free) * 1000, rec[:, 7].max() * 1000))
     simulate.drag = float(np.mean(drag))
     return rec
 
@@ -171,6 +199,13 @@ def main():
     sys.path.insert(0, os.path.join(wm.ROOT, "tools"))
     from cars import CARS  # noqa: E402
     car = CARS.get("techspeed_rental_9hp") or next(iter(CARS.values()))
+    if "--shake" in sys.argv:
+        for name, w, n1, n2, _ in wm.kart_wheels():
+            if name == "RR":
+                load = car["mass"] * 9.81 * (1 - car.get("front_weight", 0.42)) / 2
+                simulate(w, n1, n2, load, 15.0, seconds=1.2, bumps=kerb(), label="RR kerb 15 m/s")
+                simulate(w, n1, n2, load, 5.0, seconds=1.0, drive=2.0, label="RR spinning, 5 m/s, rim at 10 m/s")
+        return
     if "--drag" in sys.argv:
         wheels = {name[0]: (w, n1, n2) for name, w, n1, n2, _ in wm.kart_wheels()}
         rows = []

@@ -1,0 +1,9 @@
+# Checks run before every commit, and by the release build (.github/workflows/build.yml), which stops on a failure.
+# Once per clone: pip install -r requirements-dev.txt, then pre-commit install (see CONTRIBUTING.md).
+#
+# Ruff's version here is the one pinned in requirements-dev.txt and docker-compose.yml: change all three together.
+repos:
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: v0.17.6
+    hooks:
+      - id: ruff-check     # the rules in pyproject.toml; it doesn't fix anything, the commit stops instead

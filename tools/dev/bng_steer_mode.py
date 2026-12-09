@@ -6,13 +6,17 @@ are left out (they only touch past full lock).
 
     python tools/dev/bng_steer_mode.py [techspeed_chassis_rental|techspeed_chassis_racing]
 """
-import json, os, sys
+import json
+import os
+import sys
 import numpy as np
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import bng_modes as bm, bng_wheel_modes as wm, bng_full_modes as fm
+import bng_modes as bm
+import bng_wheel_modes as wm
+import bng_full_modes as fm
 path = os.path.join(wm.ROOT, "build", "beamng", "vehicles", "techspeed_kart", "techspeed_kart.jbeam")
 part = sys.argv[1] if len(sys.argv) > 1 else "techspeed_chassis_rental"
-jb = json.load(open(path))[part]
+jb = json.load(open(path, encoding="utf-8"))[part]
 pos, mass, beams, names = fm.assemble(path, part)
 idx = {n: i for i, n in enumerate(names)}
 sup = set()
@@ -34,15 +38,20 @@ m = len(free)
 def mat(items):
     M_ = np.zeros((3 * m, 3 * m))
     for a, b, k in items:
-        if k <= 0 or (a not in fi and b not in fi): continue
-        d = pos[b] - pos[a]; u = d / np.linalg.norm(d); kk = k * np.outer(u, u)
+        if k <= 0 or (a not in fi and b not in fi):
+            continue
+        d = pos[b] - pos[a]
+        u = d / np.linalg.norm(d)
+        kk = k * np.outer(u, u)
         for p, q, s in ((a, a, 1), (b, b, 1), (a, b, -1), (b, a, -1)):
             if p in fi and q in fi:
                 M_[3*fi[p]:3*fi[p]+3, 3*fi[q]:3*fi[q]+3] += s * kk
     return M_
 K = mat(beams)
 Minv = np.repeat(1 / mass[free], 3)
-kp = pos[idx["kbl"]]; ax = pos[idx["ktl"]] - kp; ax /= np.linalg.norm(ax)
+kp = pos[idx["kbl"]]
+ax = pos[idx["ktl"]] - kp
+ax /= np.linalg.norm(ax)
 yaw = np.array([np.cross(ax, pos[g] - kp) for g in free]).ravel()      # rigid rotation about the kingpin
 for label, cdamp in (("no damper", 0.0), ("damper", 1.0)):
     C = mat([(a, b, c * (cdamp if r[0].startswith("wf") and r[1].startswith("n1") else 1)) for a, b, c, r in damp])
@@ -52,7 +61,7 @@ for label, cdamp in (("no damper", 0.0), ("damper", 1.0)):
     A[3*m:, 3*m:] = -Minv[:, None] * C
     ev, V = np.linalg.eig(A)
     out = []
-    for j in np.where(ev.imag > 1)[0]:
+    for j in np.nonzero(ev.imag > 1)[0]:
         v = V[:3*m, j]
         w8 = np.repeat(mass[free], 3)
         share = abs(np.vdot(yaw * w8, v)) / np.sqrt((w8 * yaw ** 2).sum() * (w8 * abs(v) ** 2).sum())

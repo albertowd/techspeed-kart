@@ -16,19 +16,20 @@ centrifugal clutch, a governed engine and a solid rear axle.
 
 | Kart | Engine | Top speed | Weight with driver | Brakes |
 |---|---|---|---|---|
-| Techspeed Rental v2 9hp | Honda GX270 | ~72 km/h | 190 kg | rear |
-| Techspeed Rental v2 11hp | Honda GX340 | ~78 km/h | 195 kg | rear |
-| Techspeed Rental v2 13hp | Honda GX390 | ~81 km/h | 196 kg | rear |
-| Techspeed Rental v1 9hp | Honda GX270 | ~72 km/h | 182 kg | rear |
-| Techspeed Rental v1 11hp | Honda GX340 | ~78 km/h | 187 kg | rear |
-| Techspeed Rental v1 13hp | Honda GX390 | ~81 km/h | 188 kg | rear |
+| Techspeed Rental v2 9hp | Honda GX270 | ~72 km/h | 220 kg | rear |
+| Techspeed Rental v2 11hp | Honda GX340 | ~78 km/h | 225 kg | rear |
+| Techspeed Rental v2 13hp | Honda GX390 | ~81 km/h | 226 kg | rear |
+| Techspeed Rental v1 9hp | Honda GX270 | ~72 km/h | 212 kg | rear |
+| Techspeed Rental v1 11hp | Honda GX340 | ~78 km/h | 217 kg | rear |
+| Techspeed Rental v1 13hp | Honda GX390 | ~81 km/h | 218 kg | rear |
 
 - **Rental v2:** the steel tube protector all round, side pods, an engine cover, the fuel filler in the left pod and
   a ballast box beside it.
 - **Rental v1:** a flat protector band on rubber buffers, two small side pods and the engine in the open.
 
-In BeamNG.drive the three rentals of each version share one chassis, so they weigh the same there (190 kg v2,
-182 kg v1).
+In BeamNG.drive the three rentals of each version share one chassis, so they weigh the same there: 140 kg (v2) and
+132 kg (v1) without the driver. The game seats you in the kart, 89 kg by default; set your weight in the pause menu's
+vehicle configuration, Occupants. AI karts run without a driver's weight unless you seat one there.
 
 Every kart comes in its fleet's livery, karts 1 to 36, as photographed at the track. The v2 is gloss black with red
 and orange flames, and the v1 black, red and gold, both with Techspeed's own lettering, the Velopark logos and yellow
@@ -42,7 +43,7 @@ Download the archives from the [releases page](https://github.com/albertowd/tech
 
 - **Assetto Corsa:** extract `techspeed_kart_ac.7z` into your `assettocorsa` folder. It adds six cars,
   `techspeed_rental_*`, to `content/cars`. In the game they are listed as Techspeed Rental.
-- **BeamNG.drive:** put `techspeed_kart_beamng.zip` as it is in BeamNG's `mods` folder
+- **BeamNG.drive** (0.40 or later): put `techspeed_kart_beamng.zip` as it is in BeamNG's `mods` folder
   (`%LOCALAPPDATA%\BeamNG\BeamNG.drive\current\mods`). Pick Techspeed Kart in the vehicle list; the six rentals are
   its configurations. To update, replace the old zip with the new one; if you have `techspeed-kart-0.1.1-beamng.zip`
   from version 0.1.1, delete it first.
@@ -70,25 +71,37 @@ The karts run in plain Assetto Corsa, but with [Custom Shaders Patch](https://ac
   slow corners with some speed and it stays well below that. BeamNG.drive shows a warning at 150 °C; in Assetto
   Corsa the temperature shows in CSP's Lua debug app.
 - **Top speed:** the Hondas keep their stock speed governor, which starts closing the throttle at 3750 rpm. On its
-  own a 9hp runs out of breath at about 72 km/h; in Assetto Corsa, behind another kart or pushed in a bump draft,
-  it gains up to ~3 km/h before the governor stops it (BeamNG.drive has no slipstream). The 11hp and 13hp have
-  taller sprockets (26/65 and 27/65 against the 9hp's 24/65), so they reach about 78 and 81 km/h. In Assetto Corsa
-  the sprocket can be changed in the setup.
+  own a 9hp runs out of breath at about 72 km/h; behind another kart or pushed in a bump draft, it gains up to
+  ~3 km/h before the governor stops it (less in BeamNG.drive, see Known issues). The 11hp and 13hp have
+  taller sprockets (26/65 and 27/65 against the 9hp's 24/65), so they reach about 78 and 81 km/h. The sprocket can
+  be changed in the setup (see below).
 - **Fuel:** as at the track, a rental runs two 25-minute heats on one tank. A full 6 l tank lasts ~55 min on the 9hp
   and ~45 min on the 13hp, and the 4 l the karts start with lasts a heat. The AI in Assetto Corsa plans its fuel
   from the same figures.
 - **Brakes on the rear axle only**, as on the real rentals.
 
+### Setup
+
+Nothing is adjustable on the real rentals, so every setting starts as the kart is at the track; change them to suit
+yourself.
+
+- **Assetto Corsa** (the setup screen): the sprocket, the fuel, each tyre's pressure, the brake power (50 to 100%),
+  each front wheel's camber (-2.0 to +1.0 degrees) and toe (about 1 degree either way), and the front's and the rear
+  axle's stiffness (half to one and a half times the kart's).
+- **BeamNG.drive** (Vehicle Config, Tuning): the brake power, the front and rear tyre pressures, the sprocket and
+  the fuel at the start.
+
 ## Known issues
 
 - The physics are matched to videos of the real karts (top speeds, the 13hp's pull on the straights), but the
   handling isn't tuned by driving yet.
-- BeamNG.drive: its tyres roll much harder than real ones, so the karts carry less air drag there to reach the same
-  top speeds; they coast down quicker than in Assetto Corsa.
-- BeamNG.drive: the steering wheel's direction and the driver camera still need a look.
-- In Assetto Corsa the karts have lower-detail models for distance; BeamNG.drive has a light model to pick for
-  AI grids instead. Damage: in BeamNG.drive the bodywork dents and comes off; in Assetto Corsa (with CSP) the nose
-  and rear cover crumple.
+- BeamNG.drive: its tyres roll harder than real ones, so the karts carry less air drag there to reach the same top
+  speeds; they coast down quicker and gain less from a draft than in Assetto Corsa.
+- BeamNG.drive: the steering wheel's direction and the driver camera still need a look. The driver is the game's
+  own seat occupant (BeamNG.drive 0.40 or later), drawn as a torso and head with no arms or legs, and sits a little
+  high in the seat.
+- In Assetto Corsa the karts have lower-detail models for distance; BeamNG.drive has none. Damage: in BeamNG.drive
+  the bodywork dents and comes off; in Assetto Corsa (with CSP) the nose and rear cover crumple.
 
 ## Credits
 

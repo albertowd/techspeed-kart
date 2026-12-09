@@ -17,10 +17,11 @@ What's planned or still missing.
 
 ## BeamNG.drive
 
-- Check in game: the light model (the "(light)" configurations), and the damage: parts denting and coming off at
+- Check in game: the seat occupant (where it sits, the camera, how the kart takes the driver's weight and AI karts
+  without one), and the damage: parts denting and coming off at
   sensible knocks (`PART_MOUNT_BREAK`, `PART_DEFORM`, `PROTECTOR_BREAK` in `tools/export_beamng.py` are first guesses).
-- A draft: BeamNG has no slipstream of its own. A vehicle Lua controller could cut the kart's drag while it runs
-  close behind another vehicle.
+- The driver: the game's own seat occupant is a torso and head with no arms or legs, so the pedals show bare from
+  the onboard cameras.
 
 ## Both games
 

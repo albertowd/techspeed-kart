@@ -1,0 +1,30 @@
+# Tool settings only: the project is the scripts in tools/, run as they are (see CONTRIBUTING.md), not a package.
+
+[tool.ruff]
+line-length = 120                  # the code's own width; the hard limit is max-line-length below
+target-version = "py313"
+extend-exclude = ["reference", "references", "source", "build"]
+
+[tool.ruff.lint]
+# pyflakes, pycodestyle and bugbear: what catches real mistakes (unused or shadowed names, repeated dict keys,
+# mutable defaults) without restyling the code; and the few pylint checks that do the same (Ruff's ports of them)
+select = [
+    "E", "W", "F", "B",
+    "PLE",       # pylint's errors
+    "PLW1510",   # subprocess.run without check=: say whether a failure should stop the script
+    "PLW1514",   # open() in text mode without encoding=: Windows would use its ANSI code page, not UTF-8
+    "RUF059",    # a name unpacked and never used (a, b = ... with b unused): prefix it with _
+]
+# PLW1514 is still a preview rule in Ruff; explicit-preview-rules turns on only the preview rules named above,
+# not every preview check under E, W, F, B and PLE
+preview = true
+explicit-preview-rules = true
+ignore = [
+    "E731",   # a lambda assigned to a name: used for short helpers next to where they are needed
+    "E741",   # I, l, O as names: I is an identity or inertia matrix here, l a length, as in the maths
+    "B023",   # a closure using the loop's variable: the scripts define and call them within the same pass
+    "B905",   # zip() without strict=: lists zipped here come from the same source, same length
+]
+
+[tool.ruff.lint.pycodestyle]
+max-line-length = 140              # lines may run past line-length a little (long tables, comments), not further

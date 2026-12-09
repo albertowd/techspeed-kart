@@ -5,7 +5,8 @@ part's paint in its own panel coordinates, which textures.py lays under the logo
     python tools/dev/photo_paint.py [variant]   -> source/paint/<variant>_<panel>.png  (+ build/renders/match/paint/*)
 
 Both halves of the nose are seen from the front shot; each point takes the half that faces the camera better and its
-livery is made symmetric that way (the front panel's isn't symmetric). Glare (white, unsaturated) and the parts in front (black tubes) read as black.
+livery is made symmetric that way (the front panel's isn't symmetric). Glare (white, unsaturated) and the parts in
+front (black tubes) read as black.
 """
 import glob
 import json

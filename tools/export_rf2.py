@@ -275,7 +275,7 @@ def export(variant):
         if c + "_spindle" in files:
             tires += TIRE % dict(inst=key + "SPINDLE", mesh=files[c + "_spindle"])
     vname = "Techspeed Rental " + ("v1" if variant.endswith("v1") else "v2")
-    with open(os.path.join(OUT, "techspeed_%s.gen" % variant), "w", newline="\r\n") as f:
+    with open(os.path.join(OUT, "techspeed_%s.gen" % variant), "w", encoding="utf-8", newline="\r\n") as f:
         f.write(GEN % dict(name=vname, body="\n".join(body_lines), coll=name + ".gmt", swheel=files["swheel"],
                            tires=tires))
     cockpit = cockpit_info(variant, nodes)
@@ -290,7 +290,7 @@ def export(variant):
     for n, (car_id, car) in enumerate(cars):
         veh = "%s.veh" % car_id.replace("techspeed_", "ts_", 1)
         assert len(veh) <= VEH_NAME_MAX, veh
-        with open(os.path.join(OUT, "teams", veh), "w", newline="\r\n") as f:
+        with open(os.path.join(OUT, "teams", veh), "w", encoding="utf-8", newline="\r\n") as f:
             f.write(VEH % dict(name=car["name"], livery=livery, sample=SAMPLE, variant=variant, number=n + 1,
                                sounds=SOUNDS, engine=car["engine"], cockpit=cockpit, hdv=hdvs[car_id],
                                tag="v1" if variant.endswith("v1") else "v2"))
@@ -417,7 +417,7 @@ def kart_sounds(src, dst):
                     louder(body, SOUND_GAIN[body["name"]])
     text = json.dumps(d, indent=2)
     assert not any(json.dumps(m) in text for m in MISSING_SAMPLES)
-    open(dst, "w", newline="\r\n").write(text + "\n")
+    open(dst, "w", encoding="utf-8", newline="\r\n").write(text + "\n")
 
 
 def install():

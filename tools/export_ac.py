@@ -6,6 +6,7 @@ Axes: kart (x right, y fwd, z up) -> AC (X left, Y up, Z fwd): (-x, z, y).
 The kn5 origin is on the ground under the CoG; GRAPHICS_OFFSET drops it by
 the CoG height.
 """
+import copy
 import io
 import json
 import math
@@ -24,7 +25,9 @@ from cars import ACTIVE_CARS, CARS, built_skins, governed_torque  # noqa: E402
 from textures import skins_dir  # noqa: E402
 import ac_driver  # noqa: E402
 import techspeed_brand  # noqa: E402
-from kart_model import ATLAS, family, DRIVER_EYE_BACK, DRIVER_EYE_X, DRIVER_EYE_Z, KINGPIN_AXIS, PEDAL_TRAVEL, PEDAL_X, PEDAL_Y, PEDAL_Z, SEAT_OFFSET_X, warp_y  # noqa: E402
+from kart_model import (ATLAS, DRIVER_EYE_BACK, DRIVER_EYE_X, DRIVER_EYE_Z, KINGPIN_AXIS,  # noqa: E402
+                        ONBOARD_CAMERAS, PEDAL_TRAVEL, PEDAL_X, PEDAL_Y, PEDAL_Z, SEAT_OFFSET_X, family,
+                        onboard_camera, warp_y)
 from materials import MATERIALS  # noqa: E402
 
 ROOT = os.path.dirname(HERE)
@@ -86,6 +89,9 @@ local STEER_LOCK, aiSteerIn = %(steer_lock).1f, 0
 local WHEEL_LOCK, WHEELBASE = %(wheel_lock).2f, %(wheelbase).3f
 local aiStuck, aiReverse, aiForward, aiStraight = 0, 0, 0, false
 local aiSteerOut, steerDeg = 0, false
+-- the AI's right foot (below): down or up, held at least FOOT_HOLD s, all the way down in FOOT_DOWN s, up in FOOT_UP s
+local FOOT_ON, FOOT_OFF, FOOT_HOLD, FOOT_DOWN, FOOT_UP = 0.5, 0.2, 0.3, 0.25, 0.15
+local footGas, footOn, footHold = 0, false, 0
 -- the other karts looked at 10 times a second, not every physics step: after a race all 36 stopped at their pit
 -- boxes, each looking at the other 35 333 times a second, and AC ran at 99%% CPU
 local nearClock, queued, beside = 0, false, 0
@@ -294,6 +300,28 @@ function script.update(dt)
     local step = 2.5 * dt
     aiSteerOut = math.max(aiSteerOut - step, math.min(aiSteerOut + step, (carPh.steer or 0) / unit))
     carPh.steer = aiSteerOut * unit
+    -- and its throttle as a kart racer's right foot: flat out or off, never feathered, moved at a foot's pace, and
+    -- off while it brakes. AC's AI held it part way through corners (a tenth of Taruma's lap between 5%% and 95%%)
+    -- and pressed it with the brake. Its throttle over FOOT_ON puts the foot down, under FOOT_OFF lifts it, either
+    -- kept at least FOOT_HOLD s (no flicking); rolling (over 15 km/h) and on the track only: off the grid, in the
+    -- pits and getting unstuck it has the AI's own.
+    if aiReverse <= 0 and aiForward <= 0 and not pitBound and not inPits and not carPh.areControlsLocked
+        and carPh.speedKmh > 15 then
+      local want = carPh.gas or 0
+      footHold = footHold - dt
+      if (carPh.brake or 0) > 0.05 then
+        footOn, footHold = false, 0
+      elseif footHold <= 0 then
+        if not footOn and want > FOOT_ON then footOn, footHold = true, FOOT_HOLD
+        elseif footOn and want < FOOT_OFF then footOn, footHold = false, FOOT_HOLD end
+      end
+      local target = footOn and 1 or 0
+      local pace = dt / (target > footGas and FOOT_DOWN or FOOT_UP)
+      footGas = footGas + math.max(-pace, math.min(pace, target - footGas))
+      carPh.gas = footGas
+    else
+      footGas, footOn, footHold = carPh.gas or 0, (carPh.gas or 0) > FOOT_ON, 0
+    end
   elseif isAI then
     aiSteerOut = (carPh.steer or 0) / (steerDeg and STEER_LOCK or 1)
   end
@@ -497,7 +525,7 @@ def split_mesh(pos, nrm, uv, tris, limit=65000):
         return
     start = 0
     while start < len(tris):
-        used, idx_map, chunk = {}, [], []
+        used, chunk = {}, []
         i = start
         while i < len(tris):
             new = [v for v in tris[i] if v not in used]
@@ -512,16 +540,103 @@ def split_mesh(pos, nrm, uv, tris, limit=65000):
         start = i
 
 
+# ----------------------------------------------------------------- setup
+# What the setup screen adjusts beside the sprocket, the fuel and the tyre pressures; the formats are those of Kunos'
+# formula_k (sdk/dev/content/cars/formula_k/data/setup.ini). The real rentals have none of these adjustable: each
+# starts at the kart's own value, so an untouched setup drives as before.
+BRAKE_POWER = (50, 100)            # %, of brakes.ini MAX_TORQUE (BRAKE_POWER_MULT); 100 = the kart's brake
+CAMBER_RANGE = (-2.0, 1.0)         # degrees, each front wheel (AC steps camber by 0.1 degree); the kart runs -0.3
+TOE_RANGE = (-150, 150, 10)        # clicks of 0.01 mm on the steering arm (formula_k: +-120 about its -0.0005 m),
+                                   # ~85 mm long, so +-150 is about +-1 degree of toe each side
+STIFFNESS_SPAN = (0.5, 1.5, 8)     # the anti-roll bars that stand for the chassis' and the rear axle's flex:
+                                   # from half to 1.5 times the kart's, in 8 steps each side of it
+
+
+def chassis_arb(car):
+    """suspensions.ini's anti-roll bars (N/m), which stand in for the chassis' and the rear axle's flex."""
+    return {"FRONT": 40000, "REAR": 60000 if car["variant"] == "racing" else 70000}
+
+
+def setup_adjustments(car):
+    """setup.ini's brake power, front camber and toe, and front and rear stiffness (the ARBs) for car."""
+    arb = chassis_arb(car)
+    lo, hi, steps = STIFFNESS_SPAN
+    items = [("BRAKE_POWER_MULT", [("SHOW_CLICKS", 0), ("TAB", "GENERIC"), ("NAME", "Brake Power"),
+                                   ("MIN", BRAKE_POWER[0]), ("MAX", BRAKE_POWER[1]), ("STEP", 1), ("POS_X", 0.5),
+                                   ("POS_Y", 3), ("HELP", "HELP_BRAKE_POWER_MULT")])]
+    for i, w in enumerate(("LF", "RF")):
+        items.append(("CAMBER_" + w, [("SHOW_CLICKS", 0), ("TAB", "ALIGNMENT"), ("NAME", "Camber " + w),
+                                      ("MIN", CAMBER_RANGE[0]), ("MAX", CAMBER_RANGE[1]), ("STEP", 1), ("POS_X", i),
+                                      ("POS_Y", 0), ("HELP", "HELP_%s_CAMBER" % w)]))
+        items.append(("TOE_OUT_" + w, [("SHOW_CLICKS", 2), ("TAB", "ALIGNMENT"), ("NAME", "Toe " + w),
+                                       ("MIN", TOE_RANGE[0]), ("MAX", TOE_RANGE[1]), ("STEP", TOE_RANGE[2]),
+                                       ("POS_X", i), ("POS_Y", 1), ("HELP", "HELP_%s_TOE" % w)]))
+    for y, (axle, name) in enumerate((("FRONT", "Front stiffness"), ("REAR", "Rear axle stiffness"))):
+        v = arb[axle]
+        items.append(("ARB_" + axle, [("SHOW_CLICKS", 0), ("TAB", "SUSPENSION"), ("NAME", name),
+                                      ("MIN", int(v * lo)), ("MAX", int(v * hi)), ("STEP", int(v * (hi - 1) / steps)),
+                                      ("POS_X", 0.5), ("POS_Y", y), ("HELP", "HELP_%s_ARB" % axle)]))
+    return items
+
+
+# driver_80's parts hidden from the cockpit camera, as Kunos' cars hide them (the helmet, its visor and the face,
+# which the onboard camera would otherwise look out through), with the names Content Manager checks for per driver
+# model. driver_80.kn5 spells the visor Glass_1985, but it hangs under the helmet, so it goes with it either way.
+DRIVER_HIDDEN = ("DRIVER:HELMET1985", "DRIVER:GLASS_1985", "DRIVER:GEO_Driver_FACE")
+
+
 # ----------------------------------------------------------------- levels of detail
 # (kn5 suffix, IN, OUT metres from the camera, the reduction blender_bridge.collect bakes it with). The steps follow
-# Kunos' tatuusfa1 (71k, 11.5k, 3.2k, 1.2k triangles): parts smaller than `drop` are left out, the rest decimated.
-# The driver is AC's own driver_80 with its own LODs.
+# Kunos' tatuusfa1 (71k, 11.5k, 3.2k, 1.2k triangles): parts smaller than `drop` are left out, the rest decimated,
+# no part over `max_tris` (the v2's side pods are far denser than the rest) nor under `min_tris`, or its `floors`
+# by name (the v1's band breaks apart and the tyres turn square below them; `drop` stays under the tyres' size).
+# Content Manager rates LODs B, C and D as right up to 45k, 11k and 5k triangles (its car analysis); the v2 bakes
+# ~38k / 10k / 4.6k, the v1 ~24k / 7k / 3.2k. The driver is AC's own driver_80 with its own LODs.
 AC_LODS = [
     ("", 0, 12, None),
-    ("_LOD_B", 12, 40, dict(subsurf=1, bevel=True, ratio=0.25, min_tris=48, drop=0.025, loose=0.025)),
-    ("_LOD_C", 40, 150, dict(subsurf=0, bevel=False, ratio=0.12, min_tris=400, drop=0.05, loose=0.05)),
-    ("_LOD_D", 150, 1500, dict(subsurf=0, bevel=False, ratio=0.04, min_tris=500, drop=0.25, loose=0.05)),
+    ("_LOD_B", 12, 40, dict(subsurf=1, bevel=True, ratio=0.12, min_tris=48, max_tris=3500, drop=0.025, loose=0.025)),
+    ("_LOD_C", 40, 150, dict(subsurf=0, bevel=False, ratio=0.035, min_tris=48, max_tris=700, drop=0.12, loose=0.10,
+                             floors={"protector_band": 160, "tyre_": 160})),
+    ("_LOD_D", 150, 1500, dict(subsurf=0, bevel=False, ratio=0.02, min_tris=24, max_tris=300, drop=0.22, loose=0.15,
+                               floors={"protector_band": 120, "tyre_": 72})),
 ]
+
+
+# The cockpit, as Kunos' cars have it: COCKPIT_HR in the main model holds the parts seen up close from the seat (CSP
+# treats what is under it as the car's interior; Content Manager asks for it, with at least 5k triangles), and
+# COCKPIT_LR a low-detail copy of them (LOD B's), which AC draws instead from beyond lods.ini's [COCKPIT_HR]
+# DISTANCE_SWITCH. The kart is all open, so only the seat: no script or config looks for it by name.
+COCKPIT_PARTS = ("PART_SEAT",)
+COCKPIT_SWITCH = 7
+FOOT_TIME = 0.25        # s for the pedals and feet to go from off to full at the most (pedals.lua)
+FOOT_EASE = 0.06        # s: the pedals and feet ease after the inputs, no corner in their travel (pedals.lua)
+AI_GAS_GAIN = 1.0       # ai.ini PEDALS GASGAIN: the AI's throttle against its gap to the speed it wants
+
+
+def cockpit_nodes(k, lod_b):
+    """Move COCKPIT_PARTS under COCKPIT_HR in the main model k, and add LOD B's copy of them (its nodes and meshes
+    named with _LR, its materials matched to k's by name) under COCKPIT_LR."""
+    eye = np.eye(4, dtype=np.float32)
+    hr = kn5.Node("COCKPIT_HR", 1, matrix=eye.copy(), children=[n for n in k.root.children if n.name in COCKPIT_PARTS])
+    lr = kn5.Node("COCKPIT_LR", 1, matrix=eye.copy())
+    k.root.children = [n for n in k.root.children if n.name not in COCKPIT_PARTS] + [hr, lr]
+    ids = {m.name: i for i, m in enumerate(k.materials)}
+    have, lod_tex = {name for name, _ in k.textures}, dict(lod_b.textures)
+    for part in [copy.deepcopy(n) for n in lod_b.root.children if n.name in COCKPIT_PARTS]:
+        for n, _, _ in kn5.walk(part):
+            n.name += "_LR"
+            if n.cls == 1:
+                continue
+            mat = lod_b.materials[n.material_id]
+            if mat.name not in ids:
+                ids[mat.name] = len(k.materials)
+                k.materials.append(mat)
+                for _, _, tex in mat.maps:
+                    if tex not in have:
+                        k.textures.append((tex, lod_tex[tex]))
+                        have.add(tex)
+            n.material_id = ids[mat.name]
+        lr.children.append(part)
 
 
 def merge_baked(baked):
@@ -565,8 +680,8 @@ def tyre_colour(path, rough_path):
     """The tyre's colour textures for AC's tyre shader, still and spinning (smeared round the tyre), as PNG bytes.
     Their alpha is the shine (1 - roughness), as in the game's own tyres."""
     im = path if isinstance(path, Image.Image) else Image.open(path).convert("RGB")
-    rough = Image.open(rough_path).convert("L").resize(im.size, Image.BOX)
-    a = np.dstack([np.asarray(im, float), 255.0 - np.asarray(rough, float)])
+    rough = rough_path if isinstance(rough_path, Image.Image) else Image.open(rough_path).convert("L")
+    a = np.dstack([np.asarray(im, float), 255.0 - np.asarray(rough.resize(im.size, Image.BOX), float)])
     spun = np.repeat(a.mean(1, keepdims=True), 256, 1)            # u runs once round the tyre: one mean per row
     return png_bytes(a), png_bytes(spun)
 
@@ -578,14 +693,19 @@ def tyre_spun_normal(path):
 
 
 TYRE_WEAR_KM = (0.5, 1.0, 1.5, 2.0)    # driven km at which each wear stage comes in (the last: fully used)
+TYRE_WEAR_LODS = ("_LOD_B",)           # the LODs beside the main model with the stages' tyres (beyond, a pixel or two)
 
 
 def tyre_wear_stages(new_path, used_path, rough_path):
     """The new tyre wearing in, as (still, spinning) PNG bytes per stage of TYRE_WEAR_KM: the red line and the mould's
     skin scrub off in patches stretched round the tyre, the scuffed grey tread of the used tyre coming through, the
-    last stage the used tyre itself. Stage 0 first (the new tyre, to go back to after a tyre change)."""
+    last stage the used tyre itself, its shine its own (<used>_rough.png). Stage 0 first (the new tyre, to go back to
+    after a tyre change)."""
     new = np.asarray(Image.open(new_path).convert("RGB"), float)
     used = np.asarray(Image.open(used_path).convert("RGB").resize(new.shape[1::-1], Image.LANCZOS), float)
+    used_rough_path = used_rough(used_path, rough_path)
+    rough_new, rough_used = (np.asarray(Image.open(p).convert("L").resize(new.shape[1::-1], Image.BOX), float)
+                             for p in (rough_path, used_rough_path))
     h, w = new.shape[:2]
     rng = np.random.default_rng(11)
     fy, fx = np.meshgrid(np.fft.fftfreq(h), np.fft.fftfreq(w), indexing="ij")
@@ -599,9 +719,17 @@ def tyre_wear_stages(new_path, used_path, rough_path):
     out = []
     for wear in [0.0] + [(i + 1) / len(TYRE_WEAR_KM) for i in range(len(TYRE_WEAR_KM))]:
         mask = np.clip((wear * (1 + soft) - rank) / soft, 0, 1)[..., None]
+        rough = rough_new * (1 - mask[..., 0]) + rough_used * mask[..., 0]
+        rough = Image.fromarray(np.clip(rough, 0, 255).astype(np.uint8))
         out.append(tyre_colour(Image.fromarray(np.clip(new * (1 - mask) + used * mask, 0, 255).astype(np.uint8)),
-                               rough_path))
+                               rough))
     return out
+
+
+def used_rough(used_path, rough_path):
+    """A used tyre's roughness, beside its colour (textures.tyre writes it), else the new tyre's."""
+    own = used_path[:-4] + "_rough.png"
+    return own if os.path.exists(own) else rough_path
 
 
 def tyre_dirt():
@@ -634,13 +762,16 @@ def ac_material(name, tex_name, maps=None):
         shader = "ksPerPixelReflection"
         # reflections: strong only for bare polished metal (the rims ~0.6 of the sky at grazing angles), a mild
         # clear-coat for paint/plastic
-        props += [("fresnelC", 0.02 + 0.25 * metal * shiny ** 2 + 0.35 * metal * shiny ** 4), ("fresnelEXP", 4.0),
-                  ("fresnelMaxLevel", 0.06 + 0.45 * metal * shiny ** 2 + 0.45 * metal * shiny ** 4), ("isAdditive", 0.0)]
+        # (ac_fresnel: a material's own fresnelC and fresnelMaxLevel instead)
+        fresnel = spec.get("ac_fresnel", (0.02 + 0.25 * metal * shiny ** 2 + 0.35 * metal * shiny ** 4,
+                                          0.06 + 0.45 * metal * shiny ** 2 + 0.45 * metal * shiny ** 4))
+        props += [("fresnelC", fresnel[0]), ("fresnelEXP", 4.0), ("fresnelMaxLevel", fresnel[1]), ("isAdditive", 0.0)]
     if spec.get("ac_tyre"):
         # AC's tyre shader. Custom Shaders Patch finds a wheel's tyre by it: as ksPerPixelMultiMap it logged "No tyre
         # meshes found: WHEEL_xx" and its rain tyres, dirt and wear never showed (the user: dry rubber in the wet)
         spec_lvl, spec_exp, fresnel_max = spec["ac_shine"]
-        props = [("ksAmbient", 0.45), ("ksDiffuse", 0.55), ("ksSpecular", spec_lvl), ("ksSpecularEXP", spec_exp),
+        ambient, diffuse = spec.get("ac_light", (0.45, 0.55))
+        props = [("ksAmbient", ambient), ("ksDiffuse", diffuse), ("ksSpecular", spec_lvl), ("ksSpecularEXP", spec_exp),
                  ("ksEmissive", 0.0), ("ksAlphaRef", 0.0), ("blurLevel", 0.0), ("dirtyLevel", 0.0), ("fresnelC", 0.0),
                  ("fresnelEXP", 3.0), ("isAdditive", 0.0), ("fresnelMaxLevel", fresnel_max)]
         return kn5.Material(name, "ksTyres", 0, False, 0, [(n, float(v), zero2, zero3, zero4) for n, v in props],
@@ -665,7 +796,11 @@ def ac_material(name, tex_name, maps=None):
 
 
 # ----------------------------------------------------------------- kn5 writers
-def build_kn5(nodes, baked, y_cog, tex_dir, root_name):
+def build_kn5(nodes, baked, y_cog, tex_dir, root_name, tyre_wear=None, far_tyres=False):
+    """tyre_wear: the (still, spinning) PNG bytes of the wear stages past the new tyre (tyre_wear_stages()[1:]): each
+    tyre gets a hidden copy per stage, its material tyre_wear_N, for extension/tyres.lua to show in turn. far_tyres:
+    the far LODs, which keep the new tyre: their tyre material is called tyre_far, so the script's 'material:tyre'
+    finds only the tyres it swaps for the copies."""
     k = kn5.Kn5()
     textures, mats = {}, {}
 
@@ -698,7 +833,7 @@ def build_kn5(nodes, baked, y_cog, tex_dir, root_name):
     # nose and the rods followed it.)
     # The rest stays flattened under the root at its world transform.
     world = {}
-    for name, (parent, local) in nodes.items():
+    for name in nodes:
         if name.startswith("preview_"):
             continue
         w = bb.node_world(nodes, name)
@@ -714,7 +849,7 @@ def build_kn5(nodes, baked, y_cog, tex_dir, root_name):
             remap["SUSP_" + key] = (world["SUSP_" + key], susp)
         world["SUSP_" + key] = susp
     parents = {}
-    for name, (parent, local) in nodes.items():
+    for name, (parent, _local) in nodes.items():
         if name.startswith("DIR_"):
             parents[name] = parent
     for key in ("LF", "RF"):
@@ -759,6 +894,17 @@ def build_kn5(nodes, baked, y_cog, tex_dir, root_name):
             textures["c_detail_white.png"] = color_png((1.0, 1.0, 1.0), 1.0)
         return out + ["c_detail_white.png"]
 
+    # the wear stages' tyre materials: the tyre's own, with the stage's still and spinning colour
+    wear_mats = []
+    for s, (still, spun) in enumerate(tyre_wear or [], 1):
+        still_fn, spun_fn = "tyre_wear_%d.png" % s, "tyre_wear_%d_blur.png" % s
+        textures[still_fn], textures[spun_fn] = still, spun
+        m = ac_material("tyre", still_fn, maps_for("tyre"))
+        m.name = "tyre_wear_%d" % s
+        m.maps = [(slot, i, spun_fn if slot == "txBlur" else fn) for slot, i, fn in m.maps]
+        wear_mats.append(len(k.materials))
+        k.materials.append(m)
+
     for b in baked:
         if b.material not in mats:
             mats[b.material] = len(k.materials)
@@ -779,7 +925,17 @@ def build_kn5(nodes, baked, y_cog, tex_dir, root_name):
             mesh.material_id = mats[b.material]
             mesh.cast_shadows = MATERIALS.get(b.material, {}).get("alpha", 1.0) >= 1.0
             mesh.transparent = not mesh.cast_shadows
-            ac_nodes.get(b.node, ac_nodes["BODY"]).children.append(mesh)
+            parent = ac_nodes.get(b.node, ac_nodes["BODY"])
+            parent.children.append(mesh)
+            if b.material == "tyre":
+                # hidden in the model, so AC without Custom Shaders Patch never draws them over the new tyre
+                for s, mat_id in enumerate(wear_mats, 1):
+                    parent.children.append(kn5.Node("%s_WEAR_%d" % (mesh.name, s), 2, verts=mesh.verts,
+                                                    indices=mesh.indices, material_id=mat_id, visible=False))
+    if far_tyres:
+        for m in k.materials:
+            if m.name == "tyre":
+                m.name = "tyre_far"
     k.root = root
     k.textures = list(textures.items())
     return k
@@ -971,7 +1127,7 @@ def data_files(car_id, car, hp):
     kpi = hp["kingpin_inboard"]
     susp = [("HEADER", [("VERSION", 1)]),
             ("BASIC", [("WHEELBASE", fmt(wb)), ("CG_LOCATION", fmt(fw))]),
-            ("ARB", [("FRONT", 40000), ("REAR", 60000 if car["variant"] == "racing" else 70000)])]
+            ("ARB", list(chassis_arb(car).items()))]
     # hub masses: on the ~1.2 MN/m "rigid" springs a 4 kg front hub rang at ~87 Hz, near what AC's 333 Hz step
     # holds, and the front wheels shook in game with the engine idling (the stock karts: 9 / 16 kg)
     for axle, r, track, hub in (("FRONT", rf, hp["track_f"], 9.0), ("REAR", rr, hp["track_r"], 9.0)):
@@ -1079,7 +1235,8 @@ def data_files(car_id, car, hp):
          for i, w in enumerate(("LF", "RF", "LR", "RR"))]
       + ([("FRONT_BIAS", [("SHOW_CLICKS", 0), ("TAB", "GENERIC"), ("NAME", "Brake Bias"), ("MIN", 20), ("MAX", 45),
                           ("STEP", 1), ("POS_X", 0.5), ("POS_Y", 2), ("HELP", "HELP_BRAKE_BIAS")])]
-         if car["brake_front_share"] > 0 else []))
+         if car["brake_front_share"] > 0 else [])
+      + setup_adjustments(car))
 
     files["electronics.ini"] = ini([("ABS", [("SLIP_RATIO_LIMIT", 0.1), ("CURVE", ""), ("PRESENT", 0), ("ACTIVE", 0), ("RATE_HZ", 100)]),
                                     ("TRACTION_CONTROL", [("SLIP_RATIO_LIMIT", 0.1), ("CURVE", ""), ("PRESENT", 0), ("ACTIVE", 0),
@@ -1095,9 +1252,12 @@ def data_files(car_id, car, hp):
                            ("STEER", [("STEER_GAIN", 0.8)]),
                            # BRAKE_HINT: how much of its braking the AI counts on. The rental has one weak rear
                            # brake, and at 0.95, then 0.8, a grid of AI karts piled into Monza's first corner
-                           ("PEDALS", [("GASGAIN", 2.0), ("BRAKE_HINT", 0.65), ("TRAIL_HINT", 0.6)])])
+                           # GASGAIN: how hard the AI answers a gap to its target speed with the throttle; at 2.0 it
+                           # flicked between none and full from frame to frame (the feet and the engine with it)
+                           ("PEDALS", [("GASGAIN", AI_GAS_GAIN), ("BRAKE_HINT", 0.65), ("TRAIL_HINT", 0.6)])])
     files["lods.ini"] = ini([("LOD_%d" % i, [("FILE", car_id + suffix + ".kn5"), ("IN", lo), ("OUT", hi)])
-                             for i, (suffix, lo, hi, _) in enumerate(AC_LODS)])
+                             for i, (suffix, lo, hi, _) in enumerate(AC_LODS)]
+                            + [("COCKPIT_HR", [("DISTANCE_SWITCH", COCKPIT_SWITCH)])])
     files["ambient_shadows.ini"] = ini([("SETTINGS", [("WIDTH", fmt(float(hp["bbox"][1][0] - hp["bbox"][0][0]) / 2 + 0.05)),
                                                       ("LENGTH", fmt(float(hp["bbox"][1][1] - hp["bbox"][0][1]) / 2 + 0.1))])])
     files["blurred_objects.ini"] = ""
@@ -1112,7 +1272,6 @@ def data_files(car_id, car, hp):
                                                  ("PITCH_REFERENCE", 45), ("PITCH_GAIN", 0.2)]),
                                ("BODY_WORK", [("MIN", 0.2), ("GAIN", 1)]), ("GEAR_EXT", [("DISTANCE_SCALE", 5)]),
                                ("ENGINE", [("POSITION", "rear")])])
-    sw = hp["steer"][:3, 3]
     # the driver's whole placement is on the posture's root bone (driver_posture); POSITION stays 0: in game AC
     # put the driver at minus POSITION (12 cm up and back off the seat with the body's move in it, behind the
     # seat with the wheel alignment in it)
@@ -1120,14 +1279,18 @@ def data_files(car_id, car, hp):
                                  ("STEER_ANIMATION", [("NAME", "steer.ksanim"), ("LOCK", car["steer_lock"])]),
                                  ("SHIFT_ANIMATION", [("BLEND_TIME", 200), ("POSITIVE_TIME", 300), ("STATIC_TIME", 10),
                                                       ("NEGATIVE_TIME", 300), ("PRELOAD_RPM", car["limiter"]),
-                                                      ("INVERT_SHIFTING_HANDS", 0)])])
+                                                      ("INVERT_SHIFTING_HANDS", 0)])]
+                                + [("HIDE_OBJECT_%d" % i, [("NAME", name)]) for i, name in enumerate(DRIVER_HIDDEN)])
+    # the F6 cameras (kart_model.ONBOARD_CAMERAS, BeamNG's onboard views too), in the kn5's coordinates
     cams = []
-    for i, (pos, fwd) in enumerate((((0.9, 0.55, 0.9), (-0.45, -0.25, -0.86)), ((-0.9, 0.55, 0.9), (0.45, -0.25, -0.86)),
-                                     ((0.0, 0.45, 1.3), (0.0, -0.15, -0.99)), ((0.6, 0.35, -1.2), (-0.3, -0.1, 0.95)))):
-        f = np.array(fwd) / np.linalg.norm(fwd)
+    for i, cam in enumerate(ONBOARD_CAMERAS):
+        _, eye, fwd, fov = onboard_camera(cam, {k: w["center"] for k, w in W.items()})
+        pos = ac_model(eye)
+        f = C @ fwd
         up = np.array([0, 1.0, 0]) - f * f[1]
         up /= np.linalg.norm(up)
-        cams.append(("CAMERA_%d" % i, [("POSITION", fmt(pos)), ("FORWARD", fmt(f)), ("UP", fmt(up)), ("FOV", 56), ("EXPOSURE", 35)]))
+        cams.append(("CAMERA_%d" % i, [("POSITION", fmt(pos)), ("FORWARD", fmt(f)), ("UP", fmt(up)), ("FOV", fov),
+                                       ("EXPOSURE", 35)]))
     files["cameras.ini"] = ini(cams)
     return files, y_cog
 
@@ -1136,7 +1299,7 @@ def data_files(car_id, car, hp):
 # the driver in the seat (ac_driver.fit, from AC's own driver_80): the hip joints on the seat's centre line
 # over the pan, lying in the low, laid-back seat with the head level: the pelvis tipped back DRIVER_RECLINE[0]
 # deg from driver_80's rest pose, the chest less (the back curving forward off the pelvis), the neck and head
-# back up towards upright, the shoulders rolled forward to the wheel. driver_80 at full size stood a head
+# back up towards upright, the shoulders square. driver_80 at full size stood a head
 # taller than the driver in protector-v2-side-driving.jpg (helmet top ~0.95 m off the ground, eyes ~0.82):
 # at 0.92 the helmet tops out at ~0.94 and the eyes are within 3 cm of the cockpit camera (DRIVER_EYE_*).
 # The thighs sit ~6 cm into the pan's raised sides, as before, nothing else in the seat; the knees ~5 cm
@@ -1144,18 +1307,27 @@ def data_files(car_id, car, hp):
 DRIVER_HIP = (SEAT_OFFSET_X, 0.065, 0.120)        # hip joints' centre, kart (drawn) axes over the frame, m
 DRIVER_SCALE = 0.92
 DRIVER_RECLINE = (24.0, 10.0, 15.0, 5.0)          # pelvis, chest, neck, head: deg back from driver_80's rest
-# each hand's place round the rim with the wheel straight, either side of the top (deg): just over quarter to
-# three, where the rental wheel's grips are (steering-wheel.jpg)
-DRIVER_HANDS = 78.0
+# each hand's place round the rim with the wheel straight, either side of the top (deg): ten to two, on the rim's
+# sides just under its top corners, as the rental drivers hold it (a 13hp rental's onboard video, 2026-12-07:
+# youtube.com/watch?v=JnpICVUBIQU, 1:50-2:10). At quarter to three (78) the rim ran along the forearms coming up
+# to it and the wrists bent ~110 deg to hold it.
+DRIVER_HANDS = 58.0
+# the hold the fit picks from for each hand (ac_driver.fit): how far the knuckles tip round the rim (tilts) and how
+# far the rim slants across the palm (rolls, from the index finger's root towards the heel of the hand, as a hand
+# grips a bar)
+DRIVER_TILTS = tuple(range(-90, 105, 15))
+DRIVER_ROLLS = (-45.0, -30.0, -15.0, 0.0)
 STEER_FRAMES = 101                                 # frames in the steering animation, full lock to full lock
 DRIVER_KNEES_OUT = 1.3                             # knees spread round the steering column and the fuel tank
-DRIVER_SHOULDERS_FWD = 30.0                        # collarbones swung forward (deg): shoulders rolled to the wheel
-# elbows: down under the grips, a little out, relaxed, as protector-v2-front-driving.jpg's driver: ~14 cm under
-# the shoulders, the forearms rising to the hands. (At 1/2 they stood out level with the wrists, 13 cm outside
-# the shoulders, the forearms coming down onto the grips in game; at -1/3 the arms went straight out to the
-# sides; with no outward pull at all they hung straight down into the body.)
-DRIVER_ELBOWS_DOWN = 4.0
-DRIVER_ELBOWS_OUT = 0.5
+# collarbones swung forward (deg). Square: the wheel lies back (38 deg off level) and close, so shoulders rolled
+# forward 30 deg put the elbows level with the wheel's face and the forearms flat along it
+DRIVER_SHOULDERS_FWD = 0.0
+# elbows: down, a little out, relaxed, behind the wheel, as the drivers in protector-v2-side-driving.jpg and the
+# video above: ~8 cm under the shoulders and ~8 cm behind the wheel's face, the forearms rising ~25 deg to the
+# grips, the wrists bent ~35 deg. (At 4 / 0.5 they were pulled down under the wheel's rim, the forearms along its
+# face; with more outward pull the arms go out to the sides.)
+DRIVER_ELBOWS_DOWN = 2.0
+DRIVER_ELBOWS_OUT = 0.7
 # chest turned into the turn about the spine at full lock (deg; negative: towards the hand going over the
 # top): with it the hand going over the top stays on the rim for ~2/3 of full lock (1/3 without), the other
 # hand all the way (references/hands.mp4: both hands go round with the wheel)
@@ -1190,7 +1362,7 @@ def driver_posture(hp, sw_pts, out_knh, out_ksanim, y_cog, steer_lock):
     toes = [np.add(h, rise) for h in heels]
     hip = (DRIVER_HIP[0], float(warp_y(DRIVER_HIP[1])), DRIVER_HIP[2] + lift)
     return ac_driver.fit(out_knh, out_ksanim, to_ac, hip, heels, toes, ours, scale=DRIVER_SCALE, recline=DRIVER_RECLINE,
-                         hand_angle=DRIVER_HANDS, lock=steer_lock, frames=STEER_FRAMES,
+                         hand_angle=DRIVER_HANDS, tilts=DRIVER_TILTS, rolls=DRIVER_ROLLS, lock=steer_lock, frames=STEER_FRAMES,
                          elbow_down=DRIVER_ELBOWS_DOWN, elbow_out=DRIVER_ELBOWS_OUT,
                          root_move=C @ sw + [0, 0, -y_cog] - ac_driver.REF_SW, twist=DRIVER_TWIST,
                          knees_out=DRIVER_KNEES_OUT, shoulders_fwd=DRIVER_SHOULDERS_FWD)
@@ -1238,13 +1410,14 @@ def csp_pedals(out, knh_path):
         axes[side] = a / np.linalg.norm(a)
     ext = os.path.join(out, "extension")
     os.makedirs(ext, exist_ok=True)
-    open(os.path.join(ext, "ext_config.ini"), "w", newline="\r\n").write(
+    open(os.path.join(ext, "ext_config.ini"), "w", encoding="utf-8", newline="\r\n").write(
         "[SCRIPT_0]\n; pedals and the driver's feet follow the throttle and brake\nSCRIPT = pedals.lua\n\n"
         "[AUDIO_VOLUME]\n; open kart: the cockpit plays the exterior events (sfx/GUIDs.txt), the engine a little louder\n"
         "; there, the driver sitting right beside it\nENGINE_INT = %.2f\n" % ONBOARD_ENGINE_VOLUME + DEFORMING
         + "\n[TYRES_FX]\n; open kart: the tyres are in view from the seat\nVISIBLE_IN_INTERIOR_CAM = 1\n")
     v = lambda a:"vec3(%.5f, %.5f, %.5f)" % tuple(a)                     # noqa: E731
-    open(os.path.join(ext, "pedals.lua"), "w", newline="\n").write("""-- Pedals and the driver's feet follow the throttle and brake.
+    open(os.path.join(ext, "pedals.lua"), "w", encoding="utf-8",
+         newline="\n").write("""-- Pedals and the driver's feet follow the throttle and brake.
 -- Original AC doesn't animate pedals or feet; this Custom Shaders Patch car script turns the pedal nodes (at
 -- their pivots, axes square to the car) and the driver's ankles by the same angle, so the soles stay on the
 -- plates: the plates' tops and the toes go forward.
@@ -1257,6 +1430,21 @@ local across = vec3(1, 0, 0)
 local acrossRight, acrossLeft = %s, %s   -- the car's X in each ankle's own axes
 local gasTravel, brakeTravel = math.rad(%.1f), math.rad(%.1f)
 local rest = {}
+-- a foot takes a moment to go from off to full: the pedals follow the inputs no faster than FOOT_TIME a full stroke,
+-- easing after them by FOOT_EASE (a lag), so they start and stop gently (AC's AI can flick the throttle between 0
+-- and 1 from one frame to the next, and at 0.15 s a stroke with no ease the feet still looked too quick)
+local FOOT_TIME, FOOT_EASE = %.2f, %.2f
+local gasNow, brakeNow = 0, 0
+local gasEased, brakeEased = 0, 0
+
+local function toward(now, target, dt)
+  local step = dt / FOOT_TIME
+  return now + math.max(-step, math.min(step, target - now))
+end
+
+local function eased(now, target, dt)
+  return now + (target - now) * (1 - math.exp(-dt / FOOT_EASE))
+end
 
 local function turn(ref, axis, angle)
   if #ref == 0 then return end
@@ -1266,7 +1454,13 @@ local function turn(ref, axis, angle)
 end
 
 function script.update(dt)
-  local gas, brake = car.gas * gasTravel, car.brake * brakeTravel
+  -- every frame: CSP runs car scripts every few frames by default, and on the frames between the game put the leg
+  -- bones back in the driver's own pose, so a pressed foot was drawn pressed and at rest by turns (it flickered,
+  -- the throttle held). boostFrameRate makes it run the next frame too, whatever it would skip.
+  ac.boostFrameRate()
+  gasNow, brakeNow = toward(gasNow, car.gas, dt), toward(brakeNow, car.brake, dt)
+  gasEased, brakeEased = eased(gasEased, gasNow, dt), eased(brakeEased, brakeNow, dt)
+  local gas, brake = gasEased * gasTravel, brakeEased * brakeTravel
   turn(pedalGas, across, gas)
   turn(pedalBrake, across, brake)
   ac.updateDriverModel()
@@ -1275,41 +1469,53 @@ function script.update(dt)
   ac.debug('pedal nodes (gas, brake)', #pedalGas .. ', ' .. #pedalBrake)
   ac.debug('ankle nodes (right, left)', #ankleRight .. ', ' .. #ankleLeft)
 end
-""" % (v(axes["R"]), v(axes["L"]), PEDAL_TRAVEL["gas"], PEDAL_TRAVEL["brake"]))
+""" % (v(axes["R"]), v(axes["L"]), PEDAL_TRAVEL["gas"], PEDAL_TRAVEL["brake"], FOOT_TIME, FOOT_EASE))
 
 
-def csp_tyre_wear(out, tex_dir, worn_skins):
-    """extension/tyres.lua + its textures (tyre_wear_N.png / tyre_wear_N_blur.png): a new tyre's red line and mould
-    skin wear off over the first laps (CSP). The worn-tyre liveries start worn and are left alone."""
-    paths = [os.path.join(tex_dir, fn) for fn in ("tyre.png", "tyre_used.png", "tyre_rough.png")]
-    if not all(os.path.exists(p) for p in paths):
-        return
-    ext = os.path.join(out, "extension")
-    for i, (still, spun) in enumerate(tyre_wear_stages(*paths)):
-        for fn, data in (("tyre_wear_%d.png" % i, still), ("tyre_wear_%d_blur.png" % i, spun)):
-            with open(os.path.join(ext, fn), "wb") as f:
-                f.write(data)
-    with open(os.path.join(ext, "ext_config.ini"), "a", newline="\r\n") as f:
+def csp_tyre_wear(out, worn_skins):
+    """extension/tyres.lua: a new tyre's red line and mould skin wear off over the first laps (CSP), the model's hidden
+    copies of the tyre (build_kn5's tyre_wear, one per stage) shown in turn. The worn-tyre liveries are left alone."""
+    with open(os.path.join(out, "extension", "ext_config.ini"), "a", encoding="utf-8", newline="\r\n") as f:
         f.write("\n[SCRIPT_1]\n; a new tyre's red line wears off over the first laps\nSCRIPT = tyres.lua\n")
-    open(os.path.join(ext, "tyres.lua"), "w", newline="\n").write("""-- A new tyre's red line and mould skin wear off over the first laps.
--- AC's tyres keep the one texture all session (its wear only changes the grip), so this Custom Shaders Patch car
--- script swaps the tyres' still and spinning textures (txDiffuse, txBlur) for the next stage of wear as the kart
--- covers the distance: tyre_wear_N(_blur).png beside it, 0 the new tyre, the last the used one. A tyre change (the
--- tyres' virtual km drop) starts them new again, as does a new session. The worn-tyre liveries are left alone.
+    open(os.path.join(out, "extension", "tyres.lua"), "w", encoding="utf-8", newline="\n").write(
+        """-- A new tyre's red line and mould skin wear off over the first laps.
+-- AC's tyres keep the one texture all session (its wear only changes the grip), so the model carries a hidden copy of
+-- each tyre per stage of wear (material tyre_wear_N, the last the used tyre), and this Custom Shaders Patch car script
+-- shows the next one as the kart covers the distance. Each stage is an ordinary tyre of the model, which CSP makes
+-- wet in the rain: changing the tyres' textures from here instead (setMaterialTexture) lost the wet look. Only LODs A
+-- and B have the copies; the far ones keep the new tyre (material tyre_far). A tyre change (the tyres' virtual km
+-- drop) starts them new again, as does a new session. The worn-tyre liveries are left alone.
 local stageKm = { %s }
 local wornSkins = { %s }
-local tyres = ac.findMeshes('material:tyre'):ensureUniqueMaterials()
+local tyres = { [0] = ac.findMeshes('material:tyre') }
+for i = 1, #stageKm do tyres[i] = ac.findMeshes('material:tyre_wear_' .. i) end
 local worn = wornSkins[ac.getCarSkinID(car.index) or ''] or false
 local shown, startKm, lastKm, lastVirtualKm = 0, 0, 0, 0
+for i = 1, #stageKm do tyres[i]:setVisible(false) end                   -- as the model has them, after a reload too
+tyres[0]:setVisible(true)
+
+-- the stage left is hidden only HIDE_AFTER s after the next one shows: a mesh shown for the first time can miss a frame
+-- or two while its material gets ready, and hiding the old one at once left the wheel with no tyre for that frame
+-- (seen once a lap, as the kart passed 0.5 km); the two are the same shape, so the overlap doesn't show
+local HIDE_AFTER = 0.2
+local leaving, leavingFor = nil, 0
 
 local function show(stage)
   if stage == shown then return end
+  tyres[stage]:setVisible(true)
+  if leaving and leaving ~= stage then tyres[leaving]:setVisible(false) end
+  leaving, leavingFor = shown, HIDE_AFTER
   shown = stage
-  tyres:setMaterialTexture('txDiffuse', __dirname .. '/tyre_wear_' .. stage .. '.png')
-  tyres:setMaterialTexture('txBlur', __dirname .. '/tyre_wear_' .. stage .. '_blur.png')
 end
 
 function script.update(dt)
+  if leaving then
+    leavingFor = leavingFor - dt
+    if leavingFor <= 0 then
+      if leaving ~= shown then tyres[leaving]:setVisible(false) end
+      leaving = nil
+    end
+  end
   if worn then return end
   local km, virtualKm = car.distanceDrivenSessionKm, car.wheels[0].tyreVirtualKM
   if km < lastKm then startKm = 0 end                                    -- a new session
@@ -1320,7 +1526,7 @@ function script.update(dt)
     if km - startKm >= stageKm[i] then stage = i end
   end
   show(stage)
-  ac.debug('tyre meshes', tyres:size())
+  ac.debug('tyre meshes (new, per stage)', tyres[0]:size() .. ', ' .. tyres[1]:size())
   ac.debug('tyre km since new', km - startKm)
   ac.debug('tyre wear stage', shown)
 end
@@ -1369,7 +1575,7 @@ def sfx(car_id, car, out):
 def export(car_id, out_root):
     car = CARS[car_id]
     src = os.path.join(ROOT, "source", car["source"], car["source"] + ".blend")
-    meta = bb.open_source(src)
+    bb.open_source(src)
     nodes, baked = bb.collect()
     hp = hardpoints(nodes, baked)
     out = os.path.join(out_root, car_id)
@@ -1388,27 +1594,37 @@ def export(car_id, out_root):
     csp_pedals(out, os.path.join(out, "driver_base_pos.knh"))
     files, y_cog = data_files(car_id, car, hp)
     for name, text in files.items():
-        open(os.path.join(out, "data", name), "w", newline="\r\n").write(text)
+        open(os.path.join(out, "data", name), "w", encoding="utf-8", newline="\r\n").write(text)
 
     tex_dir = os.path.join(ROOT, "source", car["source"], "textures")
-    k = build_kn5(nodes, baked, y_cog, tex_dir, car_id)
-    kn5.write(k, os.path.join(out, car_id + ".kn5"))
-    tris = [sum(len(b.tris) for b in baked)]
+    wear_paths = [os.path.join(tex_dir, fn) for fn in ("tyre.png", "tyre_used.png", "tyre_rough.png")]
+    wear = tyre_wear_stages(*wear_paths)[1:] if all(os.path.exists(p) for p in wear_paths) else None
+    k = build_kn5(nodes, baked, y_cog, tex_dir, car_id, tyre_wear=wear)
+    tris, lods = [sum(len(b.tris) for b in baked)], []
     for suffix, _, _, reduction in AC_LODS[1:]:
         _, lod_baked = bb.collect(reduction)
-        lod = build_kn5(nodes, merge_baked(lod_baked), y_cog, tex_dir, car_id + suffix)
+        near = suffix in TYRE_WEAR_LODS
+        lod = build_kn5(nodes, merge_baked(lod_baked), y_cog, tex_dir, car_id + suffix,
+                        tyre_wear=wear if near else None, far_tyres=bool(wear) and not near)
         for n, _, _ in kn5.walk(lod.root):          # away from the cockpit AC turns the low-detail wheel
             if n.name == "STEER_HR":
                 n.name = "STEER_LR"
-        kn5.write(lod, os.path.join(out, car_id + suffix + ".kn5"))
+        lods.append((suffix, lod))
         tris.append(sum(len(b.tris) for b in lod_baked))
+    cockpit_nodes(k, lods[0][1])
+    kn5.write(k, os.path.join(out, car_id + ".kn5"))
+    # the LODs carry no textures of their own, as Kunos' don't: AC takes them from the main model by name
+    main_tex = {name for name, _ in k.textures}
+    for suffix, lod in lods:
+        lod.textures = [t for t in lod.textures if t[0] not in main_tex]
+        kn5.write(lod, os.path.join(out, car_id + suffix + ".kn5"))
     print("  LODs: %s triangles" % " / ".join(str(t) for t in tris))
     kn5.write(build_collider(hp, y_cog, family(car["variant"]) == "rental"), os.path.join(out, "collider.kn5"))
 
     has_sfx = sfx(car_id, car, out)
 
     # shadows
-    lo, hi = hp["bbox"]
+    _lo, _hi = hp["bbox"]
     shadow_png(os.path.join(out, "body_shadow.png"), 40, 52, 8)
     for i in range(4):
         shadow_png(os.path.join(out, "tyre_%d_shadow.png" % i), 34, 48, 6)
@@ -1416,19 +1632,22 @@ def export(car_id, out_root):
     # skins
     skins_src = skins_dir(car["variant"])            # painted by tools/paint_skins.py (build/skins/<variant>)
     skins = built_skins(os.listdir(skins_src))
-    csp_tyre_wear(out, tex_dir, [s for s in skins if os.path.exists(os.path.join(skins_src, s, "tyre.png"))])
+    if wear:
+        csp_tyre_wear(out, [s for s in skins if os.path.exists(os.path.join(skins_src, s, "tyre.png"))])
     for skin in skins:
         sd = os.path.join(out, "skins", skin)
         os.makedirs(sd)
         shutil.copy(os.path.join(skins_src, skin, "body_livery.png"), sd)
         if os.path.exists(os.path.join(skins_src, skin, "tyre.png")):      # worn-tyre liveries
-            still, spun = tyre_colour(os.path.join(skins_src, skin, "tyre.png"), os.path.join(tex_dir, "tyre_rough.png"))
+            worn_tyre = os.path.join(skins_src, skin, "tyre.png")
+            still, spun = tyre_colour(worn_tyre, used_rough(worn_tyre, os.path.join(tex_dir, "tyre_rough.png")))
             for fn, data in (("tyre.png", still), ("tyre_blur.png", spun)):
                 with open(os.path.join(sd, fn), "wb") as f:
                     f.write(data)
         num = skin.split("_")[0].lstrip("0") or "0"
         json.dump(dict(skinname=skin.replace("_", " ").title(), drivername="", country="Brazil",
-                       team="Techspeed", number=int(num), priority=1), open(os.path.join(sd, "ui_skin.json"), "w"), indent=2)
+                       team="Techspeed", number=int(num), priority=1),
+                  open(os.path.join(sd, "ui_skin.json"), "w", encoding="utf-8"), indent=2)
         prev = os.path.join(skins_src, skin, "preview.jpg")
         if os.path.exists(prev):
             shutil.copy(prev, sd)
@@ -1453,7 +1672,7 @@ def export(car_id, out_root):
                    specs=dict(bhp=car["bhp"], torque="%dNm" % max(t for _, t in car["torque"]), weight="%dkg*" % car["mass"],
                               topspeed=car["top_kmh"] + "km/h", acceleration="-", pwratio="-"),
                    torqueCurve=tq, powerCurve=pw, country="Brazil", author="", version="1.0", year=2026),
-              open(os.path.join(out, "ui", "ui_car.json"), "w"), indent=2)
+              open(os.path.join(out, "ui", "ui_car.json"), "w", encoding="utf-8"), indent=2)
     # the brand's badge in AC's and Content Manager's car lists: Techspeed's red T (the site's favicon), see-through
     badge = techspeed_brand.t_logo(128, margin=0.06)
     badge.save(os.path.join(out, "ui", "badge.png"))

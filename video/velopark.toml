@@ -1,0 +1,234 @@
+# Velopark's comparison video: about a minute of the moments worth comparing, the same in Assetto Corsa and
+# BeamNG.drive, by day and by night, then a wide orbit round the track as the day turns to night.
+#
+# Change it and run python tools/video_storyboard.py velopark: it checks it, finds each scene's place on the lap and
+# draws build/video/velopark/storyboard.png to look at (the map with every scene, and the timeline), and writes what
+# the games' camera players read (build/video/velopark/storyboard.json).
+#
+# Places along the lap ("at"): "start" (the grid and the start), "finish" (the line, a lap later), "corner N" (the
+# lap's corners, numbered from the start as tools/video_storyboard.py finds them on the AI line: the preview numbers
+# them), "<metres> m" (that far along the lap from the start line), or "centre" (the middle of the layout).
+
+[video]
+track = "techspeed_velopark"
+layout = "vp_1500"                  # the championship layout: BeamNG's level is its track (the Amateur's cones
+                                    # are only in that layout's race there)
+kart = "techspeed_rental_13hp"
+fps = 60
+size = [5160, 2160]                 # the ultrawide recordings (3440 x 1440) at 1.5x: YouTube's 4K encode
+# utc_offset = -3                  # the track's hours from UTC, for AC's sky (left out: the longitude's nearest hour)
+
+[time]                              # the times of day the scenes are set at (24 h, the track's own time)
+day = "13:00"
+night = "22:30"                     # the floodlights are on from dusk
+
+# --- Cameras --------------------------------------------------------------------------------------------------------
+# onboard     one of the kart's own cameras, the same in both games (tools/kart_model.py's ONBOARD_CAMERAS, by name),
+#             or the game's "driver" view
+# chase       the game's chase camera, behind the kart
+# orbit       round the kart ("around" = "kart") or a place ("around" = "centre"): from_deg to to_deg over the scene
+#             (0 = ahead of the kart, or north of the place; positive: round to the right, clockwise from above),
+#             radius and height in metres, fov in degrees (vertical)
+# flythrough  along the lap: the camera runs from from_m to to_m metres along it (from the scene's place; negative:
+#             before it), side metres off the line (positive: the outside of the corner it's at, elsewhere right of
+#             the line going round; negative: the other side), height over the track, and looks at the kart
+
+[camera.front_wheel]
+type = "onboard"
+name = "Front wheel"
+
+[camera.front_right]
+type = "onboard"
+name = "Front right"
+
+[camera.nose]
+type = "onboard"
+name = "Nose"
+
+[camera.rear_left]
+type = "onboard"
+name = "Rear left"
+
+[camera.driver]
+type = "onboard"
+name = "driver"
+
+[camera.chase]
+type = "chase"
+
+[camera.grid_sweep]                 # the start: from ahead of the kart round its right side as the lights go
+type = "orbit"
+around = "kart"
+from_deg = -20
+to_deg = 70
+radius = 3.5
+height = 1.1
+fov = 42
+
+[camera.kart_orbit]                 # through a corner: a half turn round the kart
+type = "orbit"
+around = "kart"
+from_deg = 120
+to_deg = 300
+radius = 3.0
+height = 1.4
+fov = 45
+
+[camera.corner_fly]                 # trackside, low on the outside, as the kart comes through: the camera waits
+type = "flythrough"                 # by the corner and drifts on, so the kart comes at it and goes by (running
+from_m = -6                         # with the kart, it fell behind: a kart is quicker than a camera here)
+to_m = 12
+side = 6
+height = 1.0
+fov = 38
+
+[camera.side_sweep_right]           # through a corner, low beside the kart on its right (the outside of a left
+type = "orbit"                      # turn), from its front quarter round to its rear quarter: it goes with the
+around = "kart"                     # kart, which stays in the frame (a trackside camera that waited by the corner
+from_deg = 35                       # lost it into the next turn)
+to_deg = 145
+radius = 4.5
+height = 0.8
+fov = 40
+
+[camera.side_sweep_left]            # the same on the left (the outside of a right turn)
+type = "orbit"
+around = "kart"
+from_deg = -35
+to_deg = -145
+radius = 4.5
+height = 0.8
+fov = 40
+
+[camera.finish_fly]                 # over the line, the kart coming at the camera (on the right of the line: on
+type = "flythrough"                 # the left it ran past the finish gantry's leg, across the frame)
+from_m = 20
+to_m = 5
+side = 3
+height = 2.0
+fov = 40
+
+[camera.track_orbit]                # the whole layout, high and far
+type = "orbit"
+around = "centre"
+from_deg = 200
+to_deg = 380
+radius = 230
+height = 110
+fov = 40
+
+# --- Scenes, in order -----------------------------------------------------------------------------------------------
+# seconds   how long it is in the video
+# at        where on the lap (above); the scene is centred on the kart passing it, unless "lead" moves it
+# lead      seconds before the kart reaches "at" the scene starts (default: half the scene)
+# time      "day", "night", or a sweep: ["12:00", "24:00"] runs the clock through the scene
+# camera    one of the cameras above
+# show      split (the two games side by side), slider (one over the other, the line between them sweeping across),
+#           ac or beamng (one game, full frame)
+# sound     the game heard ("ac" or "beamng"): never both; the sound icon shows which side it is
+# (the two spin scenes are left out until there are laps driven by hand to take them from)
+# take      the recording it comes from: "race" (the AI race from the grid, both games) or "driven" (a lap driven by
+#           hand, for what the AI doesn't do, as spinning)
+
+[[scene]]
+name = "Lights out"
+seconds = 6
+at = "start"
+lead = 3
+time = "day"
+camera = "grid_sweep"
+show = "split"
+sound = "ac"
+take = "race"
+
+[[scene]]
+name = "Into the first corner"
+seconds = 5
+at = "corner 1"
+time = "day"
+camera = "front_wheel"
+show = "slider"
+sound = "beamng"
+take = "race"
+
+[[scene]]
+name = "Hairpin"
+seconds = 5
+at = "corner 5"
+time = "day"
+camera = "kart_orbit"
+show = "split"
+sound = "ac"
+take = "race"
+
+[[scene]]
+name = "Trackside"
+seconds = 4
+at = "corner 7"
+time = "day"
+camera = "side_sweep_right"
+show = "slider"
+sound = "beamng"
+take = "race"
+
+# [[scene]]
+# name = "Spin"
+# seconds = 5
+# at = "corner 8"
+# time = "day"
+# camera = "chase"
+# show = "split"
+# sound = "ac"
+# take = "driven"
+
+[[scene]]
+name = "Under the lights"
+seconds = 5
+at = "start"
+lead = 2.5
+time = "night"
+camera = "nose"
+show = "split"
+sound = "beamng"
+take = "race"
+
+[[scene]]
+name = "Night corner"
+seconds = 4
+at = "corner 2"
+time = "night"
+camera = "side_sweep_left"
+show = "slider"
+sound = "ac"
+take = "race"
+
+# [[scene]]
+# name = "Night spin"
+# seconds = 4
+# at = "corner 8"
+# time = "night"
+# camera = "rear_left"
+# show = "split"
+# sound = "beamng"
+# take = "driven"
+
+[[scene]]
+name = "Lap done"
+seconds = 4
+at = "finish"
+lead = 2.5
+time = "night"
+camera = "finish_fly"
+show = "split"
+sound = "ac"
+take = "race"
+
+[[scene]]
+name = "Day into night"
+seconds = 16
+at = "centre"
+time = ["12:00", "24:00"]
+camera = "track_orbit"
+show = "slider"
+sound = "beamng"
+take = "race"

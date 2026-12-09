@@ -78,6 +78,28 @@ SEAT_YAW_DEG = 2.0          # seat turned a little towards the centre / steering
 # ground (it was on the kart's centre line 40 cm behind the wheel, inside the visor, and looked 8 deg down)
 # (the eyes stayed put when the wheel moved 6.5 cm back towards the driver: 0.46 before)
 DRIVER_EYE_X, DRIVER_EYE_BACK, DRIVER_EYE_Z = SEAT_OFFSET_X + 0.003, 0.395, 0.83
+# the cameras fixed on the kart, the same in both games (AC: F6; BeamNG: the onboard views in the camera list):
+# name, eye (world, kart axes; or (wheel, offset) from that wheel's centre), yaw (deg, + to the right of straight
+# ahead), pitch (deg, + up), vertical field of view (deg). The front wheel's sits low behind the left front tyre, over
+# the left pod's nose, as the user framed it with AC's free camera (2026-12-07; it replaced one ahead of the left front
+# wheel looking back at the driver). It was in the pod's skin (both karts' pods within 1 cm: the games clip what is
+# nearer than 0.1 m, so the pod was cut open), so it moved 10 cm on and 6 cm up: nothing of either kart nearer than
+# 0.13 m in its view, at 2.39:1 (the comparison video's).
+ONBOARD_CAMERAS = (
+    ("Front wheel", ("LF", (-0.02, -0.24, 0.19)), -3.0, -28.0, 70),
+    ("Front right", (0.90, 0.81, 0.55), -152.4, -14.4, 56),        # ahead of the right front wheel, at the driver
+    ("Nose", (0.0, 1.21, 0.45), 180.0, -8.6, 56),                  # out in front, back at the driver
+    ("Rear left", (-0.60, -1.29, 0.35), 17.5, -5.7, 56),           # behind the left rear wheel, along the kart
+)
+
+
+def onboard_camera(cam, wheels):
+    """An ONBOARD_CAMERAS entry as (name, eye, forward, fov) in kart axes; wheels: key -> centre."""
+    name, eye, yaw, pitch, fov = cam
+    if isinstance(eye[0], str):
+        eye = np.asarray(wheels[eye[0]], float) + eye[1]
+    y, p = np.radians(yaw), np.radians(pitch)
+    return name, np.asarray(eye, float), np.array([np.sin(y) * np.cos(p), np.cos(y) * np.cos(p), np.sin(p)]), fov
 
 # Rental steel protector v2, plan view of the two stacked tubes (x half-width, y; front +y). The tubes keep
 # PROTECTOR_GAP (surface to surface) from the bodywork and wheels all round: the nose in front, the front
@@ -218,7 +240,8 @@ PEDAL_X = 0.18                           # plate centres either side of the colu
 PEDAL_W, PEDAL_H = 0.15, 0.17            # plate width and height
 PEDAL_TILT = 12.0                        # plate leans forward from upright (deg)
 PEDAL_PIVOT_Y, PEDAL_PIVOT_Z = 0.73, 0.092    # pivot (drawn y, height over the frame): on the rails' tops
-PEDAL_TRAVEL = {"gas": 16.0, "brake": 16.0}   # degrees each pedal turns fully pressed (the brake was 10: it looked to press less) (AC's CSP script, BeamNG props)
+# degrees each pedal turns fully pressed (the brake was 10: it looked to press less) (AC's CSP script, BeamNG props)
+PEDAL_TRAVEL = {"gas": 16.0, "brake": 16.0}
 _t = math.radians(PEDAL_TILT)
 PEDAL_Y = PEDAL_PIVOT_Y + math.sin(_t) * (0.008 + PEDAL_H / 2)    # plate centre
 PEDAL_Z = PEDAL_PIVOT_Z + math.cos(_t) * (0.008 + PEDAL_H / 2)
@@ -530,7 +553,7 @@ def rim_mesh(rim_r, width, style, outer_sign, axle="f", segs=40):
         # the inner barrel comes back under the bead seat to meet the face right under the flange's lip, and the face
         # runs on from there in one rounded cone to the middle: from outside the lip goes straight into it (the
         # user: there was a ring down to the bead seat between them, and the face came back up out of it)
-        d_out, d_in, r_in = RIM_FRONT_CONE
+        _d_out, d_in, r_in = RIM_FRONT_CONE
         prof += [(rim_r - 0.012, s * (w - 0.034)), (rim_r - 0.004, s * (w - 0.021)), (rim_r + 0.0005, s * (w - 0.0115))]
         prof += [(r, s * rim_face_x(rim_r, width, "f", r))                    # the rounded cone, lip to middle
                  for r in np.linspace(rim_r + 0.0015, r_in, 12)]
@@ -556,7 +579,7 @@ def rim_mesh(rim_r, width, style, outer_sign, axle="f", segs=40):
     if axle == "f":
         # the cone's bottom closed (the wheel showed straight through its middle) and the one axle nut holding the
         # wheel on, on a washer (514273209: no studs on the fronts)
-        d_out, d_in, r_in = RIM_FRONT_CONE
+        _d_out, d_in, r_in = RIM_FRONT_CONE
         boss = w - d_in
         parts.append(ml.lathe([(r_in + 0.001, s * (boss - 0.03)), (r_in + 0.001, s * (boss - 0.0002))], 40,
                               axis=(1, 0, 0), closed_ends=True))   # (capped flat: no apex on the axis to shade)
@@ -1176,7 +1199,6 @@ def _steering_wheel(sc, style):
         ring = ml.superellipse(0, 0, 0.160, 0.125, n=3.2, k=k, plane="xz")[:, [0, 2, 1]]
         ring[:, 2] = 0
         top = [i for i in range(k) if ring[i, 1] > 0.07]
-        rest = [i for i in range(k) if ring[i, 1] <= 0.07]
         full_closed = ml.sweep(ring, ml.circle(0.016, 12), closed_path=True)
         # split faces by ring index
         faces_top, faces_rest, uv_t, uv_r = [], [], [], []
@@ -1272,7 +1294,7 @@ def _sw_sweep(path, half, closed, n_sec=24, expo=2.4, scale=None, end_tangents=N
     true_tang = tang.copy()
     if not closed and end_tangents is not None:
         d = np.r_[0, np.cumsum(np.linalg.norm(np.diff(path, axis=0), axis=1))]
-        for k_, (dist, tn) in enumerate(((d, end_tangents[0]), (d[-1] - d, end_tangents[1]))):
+        for dist, tn in ((d, end_tangents[0]), (d[-1] - d, end_tangents[1])):
             tn = np.asarray(tn, float) / np.linalg.norm(tn)
             w = np.clip(dist / end_blend, 0, 1)[:, None]
             w = w * w * (3 - 2 * w)
@@ -1344,7 +1366,7 @@ def _sw_plate(path):
     for idx, (deg, _) in enumerate(sp):
         ui, vi = frame(deg)
         uj, vj = frame(sp[(idx + 1) % len(sp)][0])
-        s1, s2 = np.linalg.solve(np.array([ui, -uj]).T, -vj * h0 - vi * h0)
+        s1, _s2 = np.linalg.solve(np.array([ui, -uj]).T, -vj * h0 - vi * h0)
         x_ = ui * s1 + vi * h0                    # where spoke idx's left edge meets the next one's right edge
         phi = math.acos(max(-1.0, min(1.0, float(ui @ uj))))
         ln = rf / math.tan(phi / 2)
@@ -1943,7 +1965,7 @@ def _sidepods(sc, variant):
         y_rear = RENTAL_POD_R_REAR if (family(variant) == "rental" and side > 0) else y0
         ys = np.linspace(y_rear, y1, 12)
         secs_fn = (lambda y, s=side: sec(y, s))
-        m, arc = _section_loft(secs_fn, ys, cap=True)
+        m, _arc = _section_loft(secs_fn, ys, cap=True)
         if side < 0:
             m.faces = [tuple(reversed(f)) for f in m.faces]
         # planar side projection; u runs rear->front on the right pod and front->rear
@@ -2015,7 +2037,7 @@ def _nose_rental(sc):
     tall tip just ahead of the front tyre. The 11 profile points are the livery painter's rows. (The v1 has the same
     nose.)"""
     half = 0.59
-    (r0, r1), (b0, b1) = np.array(NOSE_RIDGE), np.array(NOSE_BOTTOM)
+    b0, b1 = np.array(NOSE_BOTTOM)
     # the front tyre's sweep to full lock and a little past (28.6 deg on the inside wheel; +-30 here): over each point of
     # the wing, the top of the tyre under it at any lock, drawn z (the body sits 2 cm up: sc.world), or -1
     # The tyre turns about the kingpin's own axis, its top leaning back (KINGPIN_AXIS): the wheel swinging forward
@@ -2089,7 +2111,8 @@ def _nose_rental(sc):
         # (the centre runs on forward close behind the protector's front tubes, the user and the top shot: 3 cm further
         # than the side shot's silhouette suggested)
         yc, zc = smin(0.99, yo, 0.09), smax(0.16, zo, 0.035)              # the crease
-        yb, zb = smin(0.99, ybd, 0.09), zbd          # the bottom edge: under the crease, the band upright (it leant in at the bottom, facing down)
+        # the bottom edge: under the crease, the band upright (it leant in at the bottom, facing down)
+        yb, zb = smin(0.99, ybd, 0.09), zbd
         # open notches in the band's bottom edge (the user, 514401612): the brake duct, a round-topped notch just inboard
         # of the logo with the wheel's hub showing through, and the wing's outer end, its bottom corner cut away round
         dxd, dhw, dh = NOSE_DUCT
@@ -2179,12 +2202,12 @@ def _nose_rental(sc):
 
 def _panel_clips(sc, m, k):
     """What holds the rental's front panel on, on its front face (514364006, 514401612, 514277469, front-panel-nose.jpg):
-    a clear polycarbonate strap down each side, bolted to the head's side near its top and to the neck's side lower
-    down, bridging the waist's curve a little proud of the face; and the stud of the strap from the floor (behind) coming
-    through the neck's middle, held by a washer and a wire R-clip."""
+    the stud of the strap from the floor (behind) coming through the neck's middle, held by a washer and a wire R-clip.
+    (The pale lines down each side of the panel in the photos are reflections, not parts: drawn as clear straps a little
+    proud of the face, they floated over it in game; the user.)"""
     sec = m.verts.reshape(-1, k, 3)              # the sections, foot to top; the front face's points first
     nf = (k - 2) // 2
-    mid, last = nf // 2, nf - 1
+    mid = nf // 2
     zs = sec[:, mid, 2]
     fwd = []                                     # each section's face normal (out of the print), from its centre line
     for i in range(len(sec)):
@@ -2192,26 +2215,6 @@ def _panel_clips(sc, m, k):
         n = np.array([0.0, t[2], -t[1]])
         n /= np.linalg.norm(n)
         fwd.append(n if n[1] > 0 else -n)
-    i_hi, i_lo = int(np.argmin(np.abs(zs - 0.505))), int(np.argmin(np.abs(zs - 0.29)))
-    straps, bolts = [], []
-    for side, col in ((1, last), (-1, 0)):
-        xa, xb = abs(sec[i_hi, col, 0]) - 0.016, abs(sec[i_lo, col, 0]) - 0.012
-        secs = []
-        for i in range(i_lo, i_hi + 1):
-            f = (i - i_lo) / (i_hi - i_lo)
-            e = sec[i, col]
-            straight = xb + (xa - xb) * (3 * f * f - 2 * f ** 3)
-            x = max(abs(e[0]) - 0.014, 0.45 * (abs(e[0]) - 0.014) + 0.55 * straight)
-            n = fwd[i]
-            c = np.array([side * x, e[1], e[2]]) + n * (0.004 + 0.010 * math.sin(math.pi * f))
-            u = np.array([1.0, 0.0, 0.0])
-            secs.append([c - u * 0.011 - n * 0.0015, c + u * 0.011 - n * 0.0015, c + u * 0.011 + n * 0.0015,
-                         c - u * 0.011 + n * 0.0015])
-        straps.append(ml.loft(secs, closed=True, cap_start=True, cap_end=True))
-        for q, n in ((np.mean(secs[0], 0), fwd[i_lo]), (np.mean(secs[-1], 0), fwd[i_hi])):
-            bolts.append(ml.lathe([(0.0, 0.0), (0.0055, 0.0), (0.005, 0.0025), (0.0, 0.003)], 10,
-                                  origin=tuple(q + n * 0.0015), axis=tuple(n), closed_ends=True))
-    sc.add("front_panel_clip", "clear_plastic", ml.merge(straps))
     # the stud through the neck's middle: washer, stud end and the R-clip's wire loop beside it
     i_c = int(np.argmin(np.abs(zs - 0.31)))
     c, n = sec[i_c, mid] + fwd[i_c] * 0.001, fwd[i_c]
@@ -2223,7 +2226,7 @@ def _panel_clips(sc, m, k):
     lc = c + n * 0.006 + x_ * 0.008
     loop = [lc + 0.0085 * (math.cos(a) * x_ + math.sin(a) * n * 0.6) - x_ * 0.0 for a in np.linspace(0.6, 2 * math.pi + 0.3, 24)]
     clip = ml.tube(loop + [c + n * 0.006 + x_ * 0.0005], 0.0008, 6)
-    sc.add("front_panel_stud", "steel", ml.merge([washer, stud, clip] + bolts))
+    sc.add("front_panel_stud", "steel", ml.merge([washer, stud, clip]))
 
 
 PANEL_FOOT_Z = 0.1995      # the bill ~3 mm over the nose deck (tools/dev: it sank 8 mm into it)
@@ -2449,7 +2452,6 @@ def _sidepods_rental(sc):
     whole engine; its side panel is full height at the front and its lower edge then climbs along
     the ramp tube, leaving the engine open underneath. Red TECHSPEED band along both tops,
     louvred inner wall over the cockpit."""
-    y1 = 0.30
     _pod_shell(sc, 1)
     _pod_shell(sc, -1)
 
@@ -2577,7 +2579,8 @@ def _pod_shell(sc, side):
         a = a + (max(c, a) - a) * r               # (the band up to the cover's top as it becomes its side)
         b = min(b, a - 0.03)
         h = a - b                                 # (a short band over the engine: no bulge, it folded back on itself)
-        outer = ([(o - 0.02, b), (o + 0.004, b + 0.5 * h)] if h > 0.07 else [(o - 0.012, b)]) +                 [(o, a - min(0.025, 0.4 * h)), (o - 0.012, a)]
+        outer = ([(o - 0.02, b), (o + 0.004, b + 0.5 * h)] if h > 0.07 else [(o - 0.012, b)]) + \
+            [(o, a - min(0.025, 0.4 * h)), (o - 0.012, a)]
         # the outer band's rounded top, a shallow crease where the cover meets it, the cover's crown, its rounded inner
         # edge (the crease was a 2-3 cm valley: lumpy, the user)
         xv = max(o - 0.115, i_ + 0.09)
@@ -2775,7 +2778,7 @@ def _pod_left_fittings(sc, top_sec):
     the strap swung open with the weights standing in the box is kept in the source as a hidden alternative
     (pod_ballast_*)."""
     ty0, ty1, (wo, wi) = BALLAST_BOX
-    bx, by, ax_, ay_, depth = POD_L_BOWL
+    bx, by, _ax, _ay, _depth = POD_L_BOWL
 
     def top_at(x, y):                                # the pod top's height (BODY z) at (x, y), from its section
         q = np.array(top_sec(y))
@@ -2793,7 +2796,8 @@ def _pod_left_fittings(sc, top_sec):
         [(0.0, 0.0), (0.031, 0.0), (0.031, h - 0.008), (0.029, h - 0.002), (0.023, h), (0.0, h)], 28,
         origin=(cx, cy, floor_z - 0.004), axis=(0, 0, 1), closed_ends=True))
     sc.add("fuel_vent", "aluminium", ml.lathe(
-        [(0.0, 0.0), (0.029, 0.0), (0.029, 0.0045), (0.027, 0.006), (0.0, 0.006)], 24,     # (a pressure plug ~2 mm proud of the floor: the user)
+        # (a pressure plug ~2 mm proud of the floor: the user)
+        [(0.0, 0.0), (0.029, 0.0), (0.029, 0.0045), (0.027, 0.006), (0.0, 0.006)], 24,
         origin=(cx, cy + 0.068, floor_z - 0.004), axis=(0, 0, 1), closed_ends=True))
 
     # the ballast holder: a box open at the top, on the floor plate, its top just under the pod top's inner edge
@@ -2816,7 +2820,7 @@ def _pod_left_fittings(sc, top_sec):
     # end, short ones between), its front end hooked under the T-handle
     xc = -(wo + wi) / 2
     y_hinge, y_front = ty0 + 0.008, ty1 + 0.004
-    z_hinge, z_front = box_top(ty0) + 0.007, box_top(ty1) + 0.007
+    z_hinge = box_top(ty0) + 0.007
     length = y_front - y_hinge
     solid = [(0.0, 0.05), (0.33, 0.38), (0.45, 0.50), (0.57, 0.62), (0.95, 1.0)]   # along it, from the hinge
 
@@ -3117,12 +3121,7 @@ def _rear_cover_rental(sc):
                     _rear_v2_section(sc, math.copysign(half, x), half, deck_front)]
         if not v1:
             return _rear_v2_section(sc, x, half, deck_front)
-        a = abs(x) / half
-        yb = -0.705                                  # straight rear face, clear of the tyres
         yf = deck_front(x)
-        zt_rear, zt_front = (0.27, 0.33) if v1 else (0.31, 0.35)
-        zt = zt_rear - 0.02 * a ** 3
-        ztf = zt_front - 0.02 * a ** 3
         over_tyre = abs(x) > 0.46
         zf = 0.30 if over_tyre else 0.22            # fender front faces stay above the tyre
         if not over_tyre and x > 0:                 # and over the chain cover (its top ~0.235 at the axle sprocket)
@@ -3389,7 +3388,8 @@ def _protector(sc, chassis):
                               axis=tuple(-fn), closed_ends=True))
         bolts.append(ml.tube([o + fn * 0.002, o + fn * (2 * R + 0.02)], 0.003, 6))     # the bolt's shank through
     # (no plates beside the front wheels or short ones at the rear: the user)
-    sc.add("protector_plates", "black_anodized", ml.merge(plates))
+    # (black as the tubes: as black anodised they reflected the sky and read grey in game, the user)
+    sc.add("protector_plates", "protector", ml.merge(plates))
     sc.add("protector_bolts", "bolt_steel", ml.merge(bolts))
 
     # Every mount between the protector and the kart has a round rubber bush in it (the user; 514364006, 514401612:
@@ -3410,7 +3410,7 @@ def _protector(sc, chassis):
     # black bracket ~13 cm long): at each of the front's diagonal bends, two along each side and two at the back. The
     # struts are part of the chassis, which takes the crash (the user), not a damper: frame_protector_strut stays on
     # BODY. Each strut ends on a frame tube's surface (the rear ones stopped short of the bumper: not connected).
-    blocks, bolts2, struts = [], [], []
+    blocks, bolts2, struts, outer_plates = [], [], [], []
     FRAME = PROTECTOR_FRAME
 
     def block(x, y, frame_pt=None, along=None):
@@ -3426,13 +3426,18 @@ def _protector(sc, chassis):
             n = -n                                    # out of the kart
         # the bracket stands just inside the tubes, its outer face 2 mm off them (it sat 1.2 cm in and the tubes ran
         # through it, the user), the two bolts through from the outside between the tubes
-        c = np.array([q[0], q[1], (LOW + HIGH) / 2]) - n * (R + 0.002 + 0.017)
+        mid = np.array([q[0], q[1], (LOW + HIGH) / 2])
+        c = mid - n * (R + 0.002 + 0.017)
         blocks.append(ml.box(tuple(c), (0.13, 0.034, HIGH - LOW + 0.012)).transformed(_plate_frame(c, t, n)))
+        # and a flat bar on the outside across both tubes, as the front centre's mount has: the tubes clamped between
+        # it and the bracket, the bolts' heads on it (the user: the bolt heads sat bare in the gap)
+        oc = mid + n * (R + 0.003)
+        outer_plates.append(ml.box(tuple(oc), (0.13, 0.005, 0.026)).transformed(_plate_frame(oc, t, n)))
         for k in (-1, 1):
-            o = c + t * (k * 0.035) + n * (0.017 + 0.002 + 2 * R)
+            o = oc + t * (k * 0.035) + n * 0.0025
             bolts2.append(ml.lathe([(0.0, 0.0), (0.008, 0.0), (0.007, 0.004), (0.0, 0.005)], 12, origin=tuple(o),
                                    axis=tuple(n), closed_ends=True))
-            bolts2.append(ml.tube([o + n * 0.001, o - n * (2 * R + 0.004)], 0.004, 8))   # its shank to the bracket
+            bolts2.append(ml.tube([o - n * 0.001, mid + t * (k * 0.035) - n * (R + 0.004)], 0.004, 8))   # to the bracket
         inner = c - n * 0.017                         # the bracket's inner face
         if along is not None:
             d = -n * math.cos(along) + np.cross((0, 0, 1.0), -n) * math.sin(along)
@@ -3458,6 +3463,7 @@ def _protector(sc, chassis):
         # at the back, either side of the long splice plate, from the rear bumper
         block(s_ * 0.45, REAR, (s_ * 0.40, -0.66, 0.09))
     sc.add("protector_blocks", "grip_black", ml.merge(blocks))
+    sc.add("protector_block_plates", "protector", ml.merge(outer_plates))
     sc.add("protector_block_bolts", "bolt_steel", ml.merge(bolts2))
     sc.add("protector_bushes", "grip_black", ml.merge(bushes))
     sc.add("frame_protector_strut", chassis, ml.merge(struts))

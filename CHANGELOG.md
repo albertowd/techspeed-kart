@@ -4,11 +4,35 @@ What's new in each version. Downloads are on the [releases page](https://github.
 
 ## [Unreleased]
 
-## [0.3.0] - 2026-12-04
+## [0.3.0] - 2026-12-08
 
 - Techspeed's own lettering on the bodywork, the radiator, the steering wheel and the pedals.
+- The rental karts weigh what real ones do, 140 kg (v2) and 132 kg (v1) without the driver; they were 30 kg too light.
+- Worn tyres stay black and look like a raced slick close up, a granular tread with grit picked up, instead of turning grey.
+- The protector's pipes and plates, and the seat's and pedals' frames, are metallic black.
+- The v2's protector supports along the sides and at the back have their outer plate, as the front one has.
+- The front panel no longer has pale strips floating over each side.
 - Assetto Corsa: the Techspeed T as the karts' badge.
+- Assetto Corsa: lighter models for karts far away, so big grids run smoother, and a smaller download.
+- Assetto Corsa: the driver's helmet and face are hidden from the cockpit camera.
+- Assetto Corsa: the driver holds the wheel at ten to two; the right hand was upside down.
+- Assetto Corsa: the driver's right foot no longer flickers on the throttle; the pedals and feet move at a person's pace.
+- Assetto Corsa: the first F6 camera sits low behind the left front tyre, just over the sidepod, looking ahead along the kart.
+- Assetto Corsa: AI drivers go flat out or lift, as kart racers do, never half throttle, and never press both pedals at once.
+- Assetto Corsa: the setup adjusts the brake power, each front wheel's camber and toe, and the front's and the rear axle's stiffness.
+- Assetto Corsa: the tyres' rubber is darker, in the dry and in the rain.
 - Assetto Corsa with Custom Shaders Patch: a new tyre's red line wears off over the first 2 km.
+- BeamNG.drive: the driver is the game's own, seated in the kart; set your weight in the Occupants options (BeamNG.drive 0.40).
+- BeamNG.drive: AI karts run without a driver.
+- BeamNG.drive: more of the weight at the back, where the engine is, so the karts handle more like real ones.
+- BeamNG.drive: lighter wheels and softer tyres, as on real karts.
+- BeamNG.drive: the karts gain more from a draft.
+- BeamNG.drive: a tuning menu with the brake power, the tyre pressures, the sprocket and the fuel.
+- BeamNG.drive: four onboard cameras, the same as Assetto Corsa's F6 views.
+- BeamNG.drive: the protector's tubes no longer come apart at the corners.
+- BeamNG.drive: the nose and the front panel no longer pass through each other.
+- BeamNG.drive: the nose no longer bounces up and down on bumps, and the panel in front of the steering wheel moves a little more.
+- BeamNG.drive: the light versions are gone.
 
 ## [0.2.0] - 2026-12-01
 

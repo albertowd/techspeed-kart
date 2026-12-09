@@ -152,9 +152,12 @@ def kart_wheels(path=None, part="techspeed_chassis_rental"):
     for r, o in table_rows(jb["nodes"]):
         extra = r[4] if len(r) > 4 and isinstance(r[4], dict) else {}
         nodes[r[0]] = (np.array(r[1:4], float), extra.get("nodeWeight", o.get("nodeWeight", 25)))
+    # the tuning menu's variables (e.g. "$tirepressure_F") at their defaults
+    var = {v[0]: v[4] for v in jb.get("variables", [])[1:] if isinstance(v, list)}
     out = []
     for r, o in table_rows(jb["pressureWheels"]):
         w = {**o, **(r[-1] if isinstance(r[-1], dict) else {})}
+        w = {k: var.get(v, v) if isinstance(v, str) and v.startswith("$") else v for k, v in w.items()}
         n1, n2 = nodes[r[3]], nodes[r[4]]
         out.append((r[0], w, n1[0], n2[0], min(n1[1], n2[1])))
     return out

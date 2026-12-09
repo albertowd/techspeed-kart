@@ -350,7 +350,7 @@ def write_engine(path, car, emission):
     # AC burns rpm * throttle * fuel_consumption / 1000 l/s, i.e. fuel_consumption * 60 / 1000 litres a revolution at
     # full throttle; rF2's figure is the SkipBarber's (2.9e-5 for ~35 l/h at 6000 rpm) scaled by the same per revolution
     fuel = 2.9e-5 * (car["fuel_consumption"] * 60 / 1000.0) / (35.0 / 3600.0 / 100.0)
-    with open(path, "w", newline="\r\n") as f:
+    with open(path, "w", encoding="utf-8", newline="\r\n") as f:
         f.write(ENGINE % dict(name=car["name"], table=table, fuel=fuel, inertia=car["engine_inertia"],
                               idle=car["idle"], idle_lo=car["idle"] - 100, limiter=car["limiter"], emission=emission))
 
@@ -387,7 +387,7 @@ def write_hdv(path, sample_hdv, car, geo, pm, chassis, engine, tbc, gear_tag, st
     mass = car["mass"] - fuel * FUEL_DENSITY
     L, W, H = 1.85, 1.40, 0.55                           # a box round the kart and its driver, inertia at 0.8 of its own
     inertia = tuple(0.8 * mass / 12.0 * v for v in (L * L + H * H, L * L + W * W, W * W + H * H))
-    wb, tf, tr = geo["wheelbase"], geo["track_f"], geo["track_r"]
+    wb = geo["wheelbase"]
     s = [
         ("Mass", "%.1f" % mass), ("Inertia", "(%.2f, %.2f, %.2f)" % inertia),
         ("FuelTankPos", "(0.0, 0.10, %.3f)" % (-wb * 0.55)), ("FuelTankMotion", "(500.0, 0.6)"),
@@ -454,7 +454,7 @@ def write_hdv(path, sample_hdv, car, geo, pm, chassis, engine, tbc, gear_tag, st
     t = re.sub(r"(?m)^Gear1Range=.*$", lambda m: m.group(0) + "\n" + chain, t, count=1)
     t = _drop(t, r'^\s*Gear1Special=\(0,,,"15,31"\)')
     # the corners: stiff and short (a kart's frame flexes, it has no springs), rear brakes only
-    for sec, n, key in CORNERS:
+    for sec, _n, _key in CORNERS:
         front = sec.startswith("FRONT")
         # (the travels and bump stops stay the sample's: the kart's 4 / 15 mm, on the file's "base 0 ride height"
         # convention, may have left the wheel nowhere to sit)
@@ -484,7 +484,7 @@ def write_tgm(src, dst, end, mass):
     ("We do not recommend using this multiplier for tyres of greater size differences than a few millimetres except
     for use as place holders"). Editing the cross-section itself instead left the [LookupData] (tTool's analysis of
     that cross-section) describing another tyre: the physics blew up as a session started."""
-    R, Wd, rim = TYRES[end]
+    R, Wd, _rim = TYRES[end]
     t = open(src, "rb").read().decode("latin-1")
     geo = [tuple(float(v) for v in m.split(",")) for m in re.findall(r"^Geometry=\(([^)]*)\)", t, re.M)]
     r_out = max(-g[1] for g in geo)
@@ -572,7 +572,7 @@ def write_all(out_dir, sample_dir, variant, cars, wheels, kingpins):
     write_pm(os.path.join(sample_dir, "SkipBarber.pm"), os.path.join(out_dir, pm), k, rear_out, spindle_mass,
              wheel_mass, kingpin_x)
     # no upgrades (the sample's swap in its own tyre brand)
-    with open(os.path.join(out_dir, UPGRADES), "w", newline="\r\n") as f:
+    with open(os.path.join(out_dir, UPGRADES), "w", encoding="utf-8", newline="\r\n") as f:
         f.write("// Techspeed kart: no upgrades (tools/rf2_physics.py)\nBaseVehiclePrice=0\n")
     out = {}
     for car_id, car in cars:

@@ -8,8 +8,10 @@ its built length times its precompression. Solved by damped relaxation.
 
     python tools/dev/bng_tyre_load.py              # every wheel of the built rental kart
     python tools/dev/bng_tyre_load.py --pigeon     # the stock pigeon 10" race tyre at 22 psi, for comparison
+    python tools/dev/bng_tyre_load.py --lateral    # and sideways: the rear tyre under a cornering load, the floor
+                                                   # under it dragged across (lateral stiffness, how far the
+                                                   # tread at the contact and at the top moves on the rim)
 """
-import math
 import os
 import sys
 
@@ -21,8 +23,8 @@ import bng_wheel_modes as wm  # noqa: E402
 PSI = 6894.76
 
 
-def setup(w, n1, n2):
-    pos, mass, beams, (tire0, hub0) = wm.build(w, n1, n2, 1.0)
+def setup(w, n1, n2, rim=False):
+    pos, _mass, beams, (tire0, hub0) = wm.build(w, n1, n2, 1.0)
     rays = w.get("numRays", 10)
     fam = [b[3] for b in beams]
     A = np.array([b[0] for b in beams])
@@ -41,15 +43,17 @@ def setup(w, n1, n2):
                  (ih, it, nit), (nih, ih, nit)]
     free = np.zeros(len(pos), bool)
     free[tire0:hub0] = True
+    if rim:                                # the rim free too, on its beams to the two axle nodes
+        free[hub0:] = True
     axis = (np.asarray(n2, float) - np.asarray(n1, float))
     axis /= np.linalg.norm(axis)
     centre = (np.asarray(n1, float) + np.asarray(n2, float)) / 2
     return dict(pos=pos, A=A, B=Bn, L0=L * pre, kc=kc, ke=ke, tris=np.array(tris), free=free, axis=axis,
                 centre=centre, mid_r=(w["radius"] + w["hubRadius"]) / 2, m=w["nodeWeight"], p=w.get("pressurePSI", 10) * PSI,
-                R=w["radius"], fam=fam)
+                R=w["radius"], fam=fam, hub0=hub0)
 
 
-def forces(S, x, floor=None, kfloor=2e6):
+def forces(S, x, floor=None, kfloor=2e6, grip=None, along=None):
     d = x[S["B"]] - x[S["A"]]
     L = np.linalg.norm(d, axis=1)
     u = d / L[:, None]
@@ -77,17 +81,22 @@ def forces(S, x, floor=None, kfloor=2e6):
         hit = (pen > 0) & S["free"]
         F[hit, 2] += kfloor * pen[hit]
         reaction = kfloor * pen[hit].sum()
+    if grip is not None:                   # (nodes, their places along the axle): held there by the floor's grip
+        idx, target = grip
+        a = S["axis"] if along is None else along
+        s = x[idx] @ a
+        F[idx] += (kfloor * (target - s))[:, None] * a
     F[~S["free"]] = 0
     return F, reaction
 
 
-def relax(S, x, floor=None, steps=30000):
+def relax(S, x, floor=None, steps=30000, grip=None, along=None):
     v = np.zeros_like(x)
     dt, m = 1.0e-4, S["m"]
     c = 2 * m * 600.0                       # heavy viscous damping, only to settle
     reaction = 0.0
     for _ in range(steps):
-        F, reaction = forces(S, x, floor)
+        F, reaction = forces(S, x, floor, grip=grip, along=along)
         v += dt * (F - c * v) / m
         v[~S["free"]] = 0
         x = x + dt * v
@@ -103,7 +112,7 @@ def curve(w, n1, n2, deflections=(0.002, 0.004, 0.006, 0.008, 0.010, 0.014)):
     free_r = centre_z - bottom
     pts = []
     for d in deflections:
-        x2, F = relax(S, x.copy(), floor=bottom + d, steps=30000)
+        _x2, F = relax(S, x.copy(), floor=bottom + d, steps=30000)
         pts.append((d, F))
     return free_r, pts
 
@@ -125,7 +134,46 @@ def report(name, w, n1, n2, load):
           (k / 1000, load, at_load(pts, load) * 1000))
 
 
+def lateral(name, w, n1, n2, load, shifts=(0.002, 0.004, 0.008, 0.012), rim=False, fore_aft=False):
+    """The tyre pressed down to carry `load`, then the floor's contact dragged `shifts` along the axle (with rim,
+    the rim free on its beams to the axle nodes, not held; with fore_aft, along the road instead: the tread winding
+    up on the rim, as under braking or wheelspin)."""
+    S = setup(w, n1, n2, rim)
+    along = S["axis"] if not fore_aft else np.cross(S["axis"], (0.0, 0.0, 1.0))
+    along = along / np.linalg.norm(along)
+    x, _ = relax(S, S["pos"].copy())
+    bottom = x[S["free"], 2].min()
+    lo, hi = 0.0, 0.02
+    for _ in range(12):                    # the squash that carries the load
+        mid = (lo + hi) / 2
+        _xm, F = relax(S, x.copy(), floor=bottom + mid, steps=15000)
+        lo, hi = (mid, hi) if F < load else (lo, mid)
+    floor = bottom + (lo + hi) / 2
+    x, F = relax(S, x.copy(), floor=floor)
+    contact = np.nonzero(S["free"] & (x[:, 2] < floor + 0.0005))[0]
+    tyre = np.arange(2, S["hub0"])
+    top = tyre[np.argmax(x[tyre, 2])]
+    hubs = np.arange(S["hub0"], len(x))
+    rtop = hubs[np.argmax(x[hubs, 2])]
+    s0, top0, rtop0 = x[contact] @ along, x[top] @ along, x[rtop] @ along
+    print("%s, the rim %s, dragged %s: %.0f N down, squashed %.1f mm, %d nodes on the floor" %
+          (name, "free on the axle" if rim else "held", "along the road" if fore_aft else "across",
+           F, (floor - bottom) * 1000, len(contact)))
+    for s in shifts:
+        xs, _ = relax(S, x.copy(), floor=floor, grip=(contact, s0 + s), along=along)
+        Fy = (2e6 * ((s0 + s) - xs[contact] @ along)).sum()
+        print("   contact moved %4.1f mm: %5.0f N (%3.0f kN/m); the tread's top moved %+5.1f mm, the rim's %+5.1f" %
+              (s * 1000, Fy, Fy / s / 1000, (xs[top] @ along - top0) * 1000, (xs[rtop] @ along - rtop0) * 1000))
+
+
 def main():
+    if "--lateral" in sys.argv:
+        sys.path.insert(0, os.path.join(wm.ROOT, "tools"))
+        for name, w, n1, n2, _ in wm.kart_wheels():
+            if name == "RR":
+                lateral("RR, outer rear in a corner", w, n1, n2, 1000.0, rim=True)
+                lateral("RR, spinning or braking", w, n1, n2, 550.0, fore_aft=True)
+        return
     if "--pigeon" in sys.argv:
         w = dict(wm.PIGEON, pressurePSI=22, wheelSideBeamPrecompression=0.99, wheelReinfBeamPrecompression=0.99,
                  wheelTreadBeamPrecompression=0.99, wheelTreadReinfBeamPrecompression=0.99,

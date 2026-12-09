@@ -60,7 +60,7 @@ def read_knh(path):
 
 
 def write_knh(path, knh):
-    names, local, parent, nch = knh
+    names, local, _parent, nch = knh
     out = bytearray()
     for name, m, n in zip(names, local, nch):
         b = name.encode("latin-1")
@@ -277,7 +277,7 @@ def skeleton(path=SKELETON):
     """AC's driver_80 bones in their rest pose (tools/driver_80_skeleton.json) under the nodes a posture file
     starts with (SCENE_ROOT > MODEL > FBX, as the stock cars' files): -> (names, locals, parents, nchildren)
     in stored (depth-first) order, as a .knh holds them."""
-    bones = json.load(open(path))["bones"]
+    bones = json.load(open(path, encoding="utf-8"))["bones"]
     names = ["SCENE_ROOT", "MODEL: driver_base_pos.fbx", "FBX: driver_base_pos.fbx"]
     local = [np.eye(4) for _ in names]
     parent = [-1, 0, 1]
@@ -296,7 +296,7 @@ def _pitch(deg):
 
 def fit(out_knh, out_ksanim, to_ac, hip, heels, toes, wheel, scale=1.0, recline=(0.0, 0.0, 0.0, 0.0),
         hand_angle=78.0, lock=100.0, frames=101, elbow_down=0.0, elbow_out=0.0, tilts=tuple(range(-30, 105, 15)),
-        hand_travel=30.0, root_move=(0.0, 0.0, 0.0), twist=0.0, knees_out=0.0,
+        rolls=(0.0,), hand_travel=30.0, root_move=(0.0, 0.0, 0.0), twist=0.0, knees_out=0.0,
         shoulders_fwd=0.0):
     """Write the kart's posture and steering animation, both made here from AC's own driver (skeleton()).
 
@@ -313,8 +313,9 @@ def fit(out_knh, out_ksanim, to_ac, hip, heels, toes, wheel, scale=1.0, recline=
     and the knuckles outside it, the fingers wrapping round to its front, so the forearm comes from outside
     the rim, not over it. With the wheel straight each hand sits hand_angle degrees either side of the top;
     the animation turns the rim lock degrees each way over `frames` frames (AC plays it against the steering
-    wheel's angle, driver3d.ini's LOCK). How far the knuckles tip forward round the rim (tilts, deg) is the
-    one that bends the wrist least with the wheel straight. The arms are bent again in every frame;
+    wheel's angle, driver3d.ini's LOCK). How far the knuckles tip forward round the rim (tilts, deg) and how
+    far the rim slants across the palm (rolls, deg) are the ones that bend the wrist least with the wheel
+    straight. The arms are bent again in every frame;
     elbow_down and elbow_out turn the elbows down and out to the sides. In every steering frame each hand
     goes round with the rim as far as its arm reaches its grip (references/hands.mp4: the hands stay put on
     the rim to full lock) and slides on the rim only past that; hand_travel is the turn the hold is picked
@@ -359,10 +360,14 @@ def fit(out_knh, out_ksanim, to_ac, hip, heels, toes, wheel, scale=1.0, recline=
             return ix[D + "HAND_%s%d" % (f_, i)]
 
         trial = list(base)
-        # the palm's side of the hand: where the rest pose's slight curl takes the fingertips (all four: the
-        # middle finger alone is nearly straight)
-        palm_side = np.sign(sum(((w0[joint(f_, n3)][3, :3] - w0[joint(f_, n1)][3, :3])
-                                 @ np.linalg.inv(w0[hand][:3, :3]))[0] for f_ in FINGERS[side]))
+        # the palm's side of the hand, from its handedness: with the fingers along h (wrist to the middle
+        # knuckle) and the knuckle row along g (index to pinkie) a left palm faces -(h x g), a right one +(h x g).
+        # (It was read off the rest pose's curl, but driver_80's fingers are straight to 0.3 mm: the two hands came
+        # out curled opposite ways, the right one backwards, and held the rim upside down, wrists bent ~120 deg.)
+        h_ = w0[joint("Middle", n1)][3, :3] - w0[hand][3, :3]
+        g_ = w0[joint("Pinkie", n1)][3, :3] - w0[joint("Index", n1)][3, :3]
+        palm_dir = (-1.0 if side == "L" else 1.0) * np.cross(h_, g_) @ np.linalg.inv(w0[hand][:3, :3])
+        palm_dir /= np.linalg.norm(palm_dir)                                    # hand-local
         for finger in FINGERS[side]:
             for j, ang in zip((n1, n2, n3), CURL):
                 k = joint(finger, j)
@@ -379,9 +384,9 @@ def fit(out_knh, out_ksanim, to_ac, hip, heels, toes, wheel, scale=1.0, recline=
                     t2[k] = m
                     wt2 = _worlds(t2, parent)
                     tipj = joint(finger, n3)
-                    palm = ((wt2[tipj][3, :3] - wt2[hand][3, :3]) @ np.linalg.inv(wt2[hand][:3, :3]))[0]
-                    if best is None or palm * palm_side > best[0]:          # furthest to the palm side
-                        best = (palm * palm_side, rp)
+                    palm = ((wt2[tipj][3, :3] - wt2[hand][3, :3]) @ np.linalg.inv(wt2[hand][:3, :3])) @ palm_dir
+                    if best is None or palm > best[0]:                      # furthest to the palm side
+                        best = (palm, rp)
                 curls[k] = best[1]
                 trial[k] = trial[k].copy()
                 trial[k][:3, :3] = trial[k][:3, :3] @ best[1]
@@ -429,7 +434,7 @@ def fit(out_knh, out_ksanim, to_ac, hip, heels, toes, wheel, scale=1.0, recline=
     down = np.array([0.0, -1.0, 0.0])
 
     def hand_target(side, f, pick, turned=None):
-        index_up, tilt = pick
+        index_up, tilt, roll = pick
         if turned is None:
             turned = float(np.clip(turn[f], -math.radians(hand_travel), math.radians(hand_travel)))
         phi = ang0[side] + turned
@@ -440,6 +445,9 @@ def fit(out_knh, out_ksanim, to_ac, hip, heels, toes, wheel, scale=1.0, recline=
         if (t0 @ ours.up > 0) == index_up:                     # index finger uppermost with the wheel straight
             t = -t
         dirn = math.cos(math.radians(tilt)) * rhat + math.sin(math.radians(tilt)) * ours.ax
+        # the rim across the palm at a slant: the knuckle row turned roll degrees off the rim about dirn
+        # (mirrored for the right hand)
+        t = t @ _rotvec(dirn / np.linalg.norm(dirn) * math.radians(roll if side == "L" else -roll))
         world = _frame(t, dirn)
         rot = grip[side]["frame"].T @ world                    # hand-local axes -> world (row vectors)
         rim_pt = ours.c + rhat * (r_edge - RIM_HALF) + ours.ax * a_mid
@@ -452,13 +460,13 @@ def fit(out_knh, out_ksanim, to_ac, hip, heels, toes, wheel, scale=1.0, recline=
         out = np.array([1.0 if side == "L" else -1.0, 0.0, 0.0])          # AC +X is the driver's left
         return _two_bone(w, loc, parent, a, b, c, wpos, rot, pole_bias=down * elbow_down + out * elbow_out)
 
-    # each hand's hold: which finger is uppermost and how far the knuckles tip round the rim, the one that
-    # bends the wrist least with the wheel straight and still reaches at both full locks (the two hands are
-    # mirror images, so the same rule doesn't give both the same hold)
+    # each hand's hold, the index finger uppermost: how far the knuckles tip round the rim and how far the rim
+    # slants across the palm, the one that bends the wrist least with the wheel straight and still reaches at
+    # both full locks
     best_tilt = {}
-    for side, (a, b, c) in arm_bones.items():
+    for side, (_a, b, c) in arm_bones.items():
         scores = []
-        for pick in [(iu, tl) for iu in (True, False) for tl in tilts]:
+        for pick in [(True, tl, rl) for tl in tilts for rl in rolls]:
             bend, short_, out_pen = 0.0, 0.0, 0.0
             for f in (mid, 0, nfr - 1):
                 loc = list(post)
@@ -496,7 +504,7 @@ def fit(out_knh, out_ksanim, to_ac, hip, heels, toes, wheel, scale=1.0, recline=
             spine = w[neck][3, :3] - w[chest][3, :3]
             r = _rotvec(spine / np.linalg.norm(spine) * math.radians(twist) * float(turn[f]) / turn_max)
             loc[chest] = w[chest] @ _rot_about(r, w[chest][3, :3]) @ np.linalg.inv(w[parent[chest]])
-        for side, (a, b, c) in arm_bones.items():
+        for side, (_a, b, c) in arm_bones.items():
             for k in range(FOLLOW_STEPS + 1):
                 turned = float(turn[f]) * (1 - k / FOLLOW_STEPS)
                 trial = list(loc)

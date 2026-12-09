@@ -70,8 +70,7 @@ def beamng_thumbs():
         p = os.path.join(skins_dir, first, "preview.jpg")
         if os.path.exists(p):
             im = Image.open(p).resize((500, 281), Image.LANCZOS)
-            for suffix in ("", "_light"):                 # the light-model configuration too (export_beamng.LIGHT)
-                im.save(os.path.join(vdir, pc + suffix + ".jpg"), quality=90)
+            im.save(os.path.join(vdir, pc + ".jpg"), quality=90)
     p = os.path.join(vdir, "rental_13hp.jpg")
     if os.path.exists(p):
         Image.open(p).save(os.path.join(vdir, "default.jpg"))

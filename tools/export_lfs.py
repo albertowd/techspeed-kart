@@ -79,7 +79,7 @@ def write_obj(path, parts, comment=""):
         lines += ["f %d//%d %d//%d %d//%d" % (a + base, a + base, c + base, c + base, d + base, d + base)
                   for a, c, d in b.tris]
         base += len(p)
-    with open(path, "w", newline="\n") as f:
+    with open(path, "w", encoding="utf-8", newline="\n") as f:
         f.write("\n".join(lines) + "\n")
     return base - 1
 
@@ -240,8 +240,8 @@ def export(variant, install=True):
                    "y (%.2f, %.2f, %.2f), z (%.2f, %.2f, %.2f)"
                    % tuple(float(v) for v in list(sw[:3, 3]) + list(sw[:3, 0]) + list(sw[:3, 1]) + list(sw[:3, 2])))
 
-    json.dump(spec(variant, hp), open(os.path.join(out, "spec.json"), "w"), indent=1)
-    with open(os.path.join(out, "README.md"), "w", newline="\n") as f:
+    json.dump(spec(variant, hp), open(os.path.join(out, "spec.json"), "w", encoding="utf-8"), indent=1)
+    with open(os.path.join(out, "README.md"), "w", encoding="utf-8", newline="\n") as f:
         f.write(README % dict(name="Techspeed Rental " + ("v1" if variant.endswith("v1") else "v2"),
                               parts="\n".join(files), centres="\n".join(centres)))
     print("LFS: wrote", out)

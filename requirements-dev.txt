@@ -1,0 +1,4 @@
+# Tools for working on the project (not needed to build it): pip install -r requirements-dev.txt
+ruff==0.17.6            # the same version as .pre-commit-config.yaml and docker-compose.yml
+pre-commit==4.7.0       # runs Ruff before every commit: pre-commit install, once per clone
+imageio-ffmpeg==0.8.2   # ffmpeg, for tools/video_compose.py (the comparison video)

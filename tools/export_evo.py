@@ -17,7 +17,6 @@ Axes: the FBX files are Y-up with +Z forward and +X to the kart's left, as AC1 (
 the ground halfway between the axles, as in the source.
 """
 import json
-import math
 import os
 import shutil
 import sys
@@ -30,7 +29,7 @@ sys.path.insert(0, HERE)
 import blender_bridge as bb  # noqa: E402
 import bpy  # noqa: E402
 from cars import CARS, BUILD_VARIANTS, governed_torque  # noqa: E402
-from export_ac import AC_LODS, cog_y, hardpoints, merge_baked  # noqa: E402
+from export_ac import AC_LODS, hardpoints, merge_baked  # noqa: E402
 from materials import MATERIALS  # noqa: E402
 
 ROOT = os.path.dirname(HERE)
@@ -250,7 +249,8 @@ def export(variant):
                 mb = moved(b, remap.get(b.node, np.linalg.inv(bones["CAR_BODY"][1]) @ bb.node_world(nodes, b.node)))
                 objs.append(add_mesh("GEO_%s_LOD%d" % (b.name, stage), mb, tex.material(b.material), empties[bone]))
         export_fbx(os.path.join(meshes, "exterior_LOD%d.fbx" % stage), objs)
-        report.append("exterior LOD%d (in %d m): %d triangles" % (stage, lod_in, sum(len(o.data.polygons) for o in objs if o.type == "MESH")))
+        tris = sum(len(o.data.polygons) for o in objs if o.type == "MESH")
+        report.append("exterior LOD%d (in %d m): %d triangles" % (stage, lod_in, tris))
         clear(objs)
 
     # interior: the steering wheel on STEER_BASE, the pedals
@@ -265,11 +265,12 @@ def export(variant):
             objs.append(add_mesh("GEO_%s_LOD%d" % (b.name, stage), b, tex.material(b.material, interior=True),
                                  empties[EVO_NODE[b.node]]))
         export_fbx(os.path.join(meshes, "interior_LOD%d.fbx" % stage), objs)
-        report.append("interior LOD%d (in %d m): %d triangles" % (stage, lod_in, sum(len(o.data.polygons) for o in objs if o.type == "MESH")))
+        tris = sum(len(o.data.polygons) for o in objs if o.type == "MESH")
+        report.append("interior LOD%d (in %d m): %d triangles" % (stage, lod_in, tris))
         clear(objs)
 
     # rims (and their blurred copies) and tyres, front and rear (different sizes), at the origin; the left wheels'
-    for stage, lod_in, reduction in WHEEL_LODS:
+    for stage, _lod_in, reduction in WHEEL_LODS:
         baked = baked_for(reduction)
         for axle, key in (("front", "LF"), ("rear", "LR")):
             for kind, is_rim in (("rim", True), ("tyre", False)):
@@ -306,13 +307,13 @@ def physics(variant, nodes, baked, out):
         eff = car["chain_eff"]                      # chain losses, as AC's power.lut: EVO's curves are at the wheels
         curve = lambda pts: {"values": [{"x": float(x), "y": round(float(y), 2)} for x, y in pts]}   # noqa: E731
         json.dump(curve([(r, t * eff) for r, t in governed_torque(car)]),          # with the governor, as AC
-                  open(os.path.join(out, car_id + "_power.json"), "w"), indent=1)
+                  open(os.path.join(out, car_id + "_power.json"), "w", encoding="utf-8"), indent=1)
         coast = 3.0                                  # Nm at the limiter, as the AC build's COAST_REF
         json.dump(curve([(0, 0), (car["idle"], -0.5), (car["limiter"], -coast)]),
-                  open(os.path.join(out, car_id + "_coast.json"), "w"), indent=1)
+                  open(os.path.join(out, car_id + "_coast.json"), "w", encoding="utf-8"), indent=1)
         cg_h = car["cg_height"] + hp["lift"]
         sheet[car_id] = {
-            "name": car["name"], "engine": car["engine"], "total_mass_kg": car["mass"],
+            "name": car["name"], "engine_model": car["engine"], "total_mass_kg": car["mass"],
             "cg_height_m": round(cg_h, 3), "cg_from_front_axle_m": round((1 - car["front_weight"]) * hp["wheelbase"], 3),
             "base_y_wheel_centre_to_cg_m": {"front": round(cg_h - W["LF"]["radius"], 3), "rear": round(cg_h - W["LR"]["radius"], 3)},
             "wheelbase_m": round(hp["wheelbase"], 3), "track_m": {"front": round(hp["track_f"], 3), "rear": round(hp["track_r"], 3)},
@@ -333,7 +334,7 @@ def physics(variant, nodes, baked, out):
             "governor_rpm": {"throttle_closing_from": car["governor"][0], "shut": car["governor"][1]} if car.get("governor") else None,
             "fuel_l": {"start": car["fuel_l"], "max": car["fuel_max"]},
         }
-    json.dump(sheet, open(os.path.join(out, "physics.json"), "w"), indent=2)
+    json.dump(sheet, open(os.path.join(out, "physics.json"), "w", encoding="utf-8"), indent=2)
 
 
 def readme(variant, out, report):

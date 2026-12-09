@@ -5,9 +5,9 @@ zeta = phi' C phi / 2 omega, per beam family) and, with -s, which beams flex.
 
 After a kerb the kart once kept shaking for ~1 s: the camera frame, steering-wheel prop and plastics on
 soft mounts damped at 3-4 Ns/m (zeta ~0.005) and the frame bouncing on its barely damped tyres
-(zeta ~0.015). Aim for zeta >= ~0.05 everywhere; a seated driver damps a real kart's chassis, see
-DRIVER_BODY in export_beamng.py. The fore-aft mode near 4 Hz is the wheels rolling, an artefact of
-holding the tread nodes.
+(zeta ~0.015). Aim for zeta >= ~0.05 everywhere. The seated driver is the game's own occupant
+(occupant_generic, a part of BeamNG's, not in the chassis part), so these modes are the kart's empty. The fore-aft
+mode near 4 Hz is the wheels rolling, an artefact of holding the tread nodes.
 
     python tools/dev/bng_ring_modes.py [part] [-s] [-n Hz]      # -n: the nodes a mode moves
 """

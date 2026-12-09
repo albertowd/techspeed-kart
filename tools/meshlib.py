@@ -252,7 +252,7 @@ def sweep(path, profile, closed_path=False, caps=True, scale=None):
     """Sweep a closed 2D profile [(a, b), ...] along a 3D path."""
     path = np.asarray(path, float)
     prof = np.asarray(profile, float)
-    t, n, b = _frames(path, closed_path)
+    _t, n, b = _frames(path, closed_path)
     k = len(prof)
     verts = []
     for i, p in enumerate(path):
@@ -394,7 +394,7 @@ def superellipse(cx, cz, rx, rz, n=4.0, k=24, y=0.0, start=0.0, end=360.0, plane
     full = abs(end - start) >= 360
     cnt = k if full else k + 1
     for i in range(cnt):
-        t = math.radians(start + (end - start) * i / (k if full else k))
+        t = math.radians(start + (end - start) * i / k)      # a closed loop's last point is not its first again
         c, s = math.cos(t), math.sin(t)
         a = cx + rx * math.copysign(abs(c) ** (2 / n), c)
         b = cz + rz * math.copysign(abs(s) ** (2 / n), s)

@@ -24,3 +24,10 @@ Thumbs.db
 desktop.ini
 .DS_Store
 .vscode/
+
+# SonarQube: the scanner token (docker-compose.yml) and its work folder
+.env
+.scannerwork/
+
+# Ruff
+.ruff_cache/

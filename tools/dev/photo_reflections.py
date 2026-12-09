@@ -4,7 +4,7 @@ creases show where the bodywork's surfaces bend (the livery's shapes don't).
 
     python tools/dev/photo_reflections.py <photo> <out.jpg> [x0 y0 x1 y1]
 """
-import sys, os
+import sys
 import numpy as np
 from PIL import Image, ImageFilter
 src, out = sys.argv[1], sys.argv[2]

@@ -204,7 +204,7 @@ def render_view(name, view, out_dir, samples, hide, outline=None):
     # landmarks: photo pixel (red) and where the fitted camera puts the model point (green)
     mark = photo.copy()
     d = ImageDraw.Draw(mark)
-    for (p, _), e in zip(view["pts"], cam["resid"]):
+    for (p, _), _e in zip(view["pts"], cam["resid"]):
         d.ellipse([p[0] - 4, p[1] - 4, p[0] + 4, p[1] + 4], outline=(255, 0, 0), width=2)
     pair = Image.new("RGB", (size[0], 2 * size[1]))
     pair.paste(photo, (0, 0))

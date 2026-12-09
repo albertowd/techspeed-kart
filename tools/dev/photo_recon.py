@@ -21,7 +21,6 @@ RECON = os.path.join(ROOT, "build", "recon")
 sys.path.insert(0, os.path.join(RECON, "vggt"))
 
 import torch  # noqa: E402
-from PIL import Image  # noqa: E402
 from vggt.models.vggt import VGGT  # noqa: E402
 from vggt.utils.load_fn import load_and_preprocess_images  # noqa: E402
 from vggt.utils.pose_enc import pose_encoding_to_extri_intri  # noqa: E402

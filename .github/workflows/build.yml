@@ -1,6 +1,6 @@
 # Builds only releases: pushing a tag v<version> on main (matching the Version: line of overtake/OVERTAKE.md) builds
 # the full fleet (36 liveries per version, tools/build_all.py --release) and publishes the GitHub release with both
-# archives attached.
+# archives attached. Ruff runs first (the lint job); with findings, nothing is built or published.
 #
 # The AC karts use the sound banks of the GoKart 0.5c mod: its archive is in the repository (Git LFS) as
 # references/GoKart_0.5c.7z, and the release build stops without it rather than ship silent karts.
@@ -22,7 +22,32 @@ env:
   PYTHONIOENCODING: utf-8
 
 jobs:
+  # Ruff, the same check as the pre-commit hook (.pre-commit-config.yaml): a release with findings stops here, before
+  # the hours of the build and before anything is published
+  lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          lfs: false
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: requirements-dev.txt
+
+      - name: Install pre-commit
+        run: python -m pip install -r requirements-dev.txt
+
+      - name: Ruff
+        env:
+          RUFF_OUTPUT_FORMAT: github     # the findings as annotations on the run's page
+        run: pre-commit run --all-files
+
   build:
+    needs: lint
     runs-on: windows-latest
     timeout-minutes: 240
     permissions:

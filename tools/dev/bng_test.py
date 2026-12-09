@@ -24,10 +24,10 @@ ps = ("Add-Type -AssemblyName System.Windows.Forms,System.Drawing;"
       "$g=[System.Drawing.Graphics]::FromImage($bmp);$g.CopyFromScreen($b.Location,[System.Drawing.Point]::Empty,$b.Size);"
       f"$bmp.Save('{shot}');")
 if os.environ.get("KART_TEST_SCREENSHOT"):   # opt-in: captures the whole desktop
-    subprocess.run(["powershell", "-NoProfile", "-Command", ps])
+    subprocess.run(["powershell", "-NoProfile", "-Command", ps], check=False)
 alive = proc.poll() is None
-subprocess.run(["taskkill", "/IM", "BeamNG.drive.x64.exe", "/F"], capture_output=True)
-subprocess.run(["taskkill", "/IM", "BeamNG.drive.exe", "/F"], capture_output=True)
+subprocess.run(["taskkill", "/IM", "BeamNG.drive.x64.exe", "/F"], capture_output=True, check=False)
+subprocess.run(["taskkill", "/IM", "BeamNG.drive.exe", "/F"], capture_output=True, check=False)
 print("alive:", alive)
 time.sleep(3)
 txt = open(LOG, encoding="utf-8", errors="replace").read().splitlines()
