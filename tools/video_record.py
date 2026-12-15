@@ -65,7 +65,7 @@ CMD_NAME, CMD_FMT = "TechspeedVideoCmd", "<4ifi"
 
 BNG_ROOT = os.environ.get("BEAMNG_ROOT", r"D:\SteamLibrary\steamapps\common\BeamNG.drive")
 BNG_USER = os.path.join(os.environ.get("LOCALAPPDATA", ""), "BeamNG", "BeamNG.drive", "current")
-BNG_EXE = "BeamNG.drive.x64.exe"        # the game's process (BeamNG.drive.exe starts it)
+BNG_EXE = "BeamNG.drive.x64.exe"        # the game's process, in Bin64: started directly, not by BeamNG.drive.exe
 BNG_PORT = 47321                        # the mod's camera player listens here (techspeedVideo.lua: PORT)
 BNG_SETTINGS = os.path.join(BNG_USER, "settings", "settings.json")
 
@@ -852,7 +852,8 @@ def record_beamng(board, run, obs):
         bng_hdr_check()
         config = "techspeed_kart/%s.pc" % car[len("techspeed_"):]
         log("starting BeamNG.drive: %s, %s, the %s run" % (v["track"], config, run))
-        subprocess.Popen([os.path.join(BNG_ROOT, "BeamNG.drive.exe"), "-level", v["track"], "-vehicleConfig", config],
+        # the game itself, not BeamNG.drive.exe: from 0.41 that launcher passes on none of the arguments
+        subprocess.Popen([os.path.join(BNG_ROOT, "Bin64", BNG_EXE), "-level", v["track"], "-vehicleConfig", config],
                          cwd=BNG_ROOT)
         launched = True
         t_end = time.time() + BNG_LOAD_TIMEOUT

@@ -8,13 +8,15 @@ import subprocess
 import sys
 import time
 
-EXE = r"D:\SteamLibrary\steamapps\common\BeamNG.drive\BeamNG.drive.exe"
+ROOT = r"D:\SteamLibrary\steamapps\common\BeamNG.drive"
+# the game itself, not BeamNG.drive.exe: from 0.41 that launcher passes on none of the arguments
+EXE = os.path.join(ROOT, "Bin64", "BeamNG.drive.x64.exe")
 LOG = os.path.join(os.environ["LOCALAPPDATA"], "BeamNG", "BeamNG.drive", "current", "beamng.log")
 
 pc, shot = sys.argv[1], sys.argv[2]
 wait = int(sys.argv[3]) if len(sys.argv) > 3 else 120
 proc = subprocess.Popen([EXE, "-level", "gridmap_v2", "-vehicleConfig", "techspeed_kart/" + pc],
-                        cwd=os.path.dirname(EXE))
+                        cwd=ROOT)
 t0 = time.time()
 while time.time() - t0 < wait and proc.poll() is None:
     time.sleep(2)
