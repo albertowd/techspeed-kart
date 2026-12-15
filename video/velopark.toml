@@ -10,6 +10,7 @@
 # them), "<metres> m" (that far along the lap from the start line), or "centre" (the middle of the layout).
 
 [video]
+title = "Techspeed Kart 0.3.0 @ Techspeed Velopark 0.9.0"   # the video's file name: the kart's and the track's versions in it
 track = "techspeed_velopark"
 layout = "vp_1500"                  # the championship layout: BeamNG's level is its track (the Amateur's cones
                                     # are only in that layout's race there)

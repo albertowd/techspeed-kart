@@ -26,7 +26,7 @@ from textures import skins_dir  # noqa: E402
 import ac_driver  # noqa: E402
 import techspeed_brand  # noqa: E402
 from kart_model import (ATLAS, DRIVER_EYE_BACK, DRIVER_EYE_X, DRIVER_EYE_Z, KINGPIN_AXIS,  # noqa: E402
-                        ONBOARD_CAMERAS, PEDAL_TRAVEL, PEDAL_X, PEDAL_Y, PEDAL_Z, SEAT_OFFSET_X, family,
+                        BALLAST_MAX, ONBOARD_CAMERAS, PEDAL_TRAVEL, PEDAL_X, PEDAL_Y, PEDAL_Z, SEAT_OFFSET_X, family,
                         onboard_camera, warp_y)
 from materials import MATERIALS  # noqa: E402
 
@@ -98,6 +98,24 @@ local nearClock, queued, beside = 0, false, 0
 -- (isInPit: whether this CSP has it; a missing field on a car's state is an error)
 local hasInPit = pcall(function() return ac.getCar(0).isInPit end)
 local wasPitBound = false
+-- the setup's ballast (setup.ini CUSTOM_SCRIPT_ITEM_BALLAST, kg): AC's own mass stays the kart's, and the blocks' weight
+-- is added where they sit, beside the seat on the left. The kg go to carPh.controllerInputs[2], for the car script that
+-- shows the blocks (extension/ballast.lua). Once made, the weight stays: no ballast is a gram of it.
+local ballastItem = ac.getScriptSetupValue('BALLAST')
+local BALLAST_AT, BALLAST_BOX = %(ballast_at)s, vec3(0.06, 0.14, 0.34)
+local ballastKg, ballastMade = 0, false
+local function updateBallast()
+  local kg = ballastItem and math.max(0, math.floor(ballastItem.value + 0.5)) or 0
+  if BALLAST_AT ~= nil and (kg > 0 or ballastMade) then
+    ac.setExtraMass(BALLAST_AT, math.max(kg, 0.001), BALLAST_BOX)
+    ballastMade = true
+  end
+  if kg ~= ballastKg then
+    ac.log(string.format('techspeed car %%d ballast: %%d kg', car and car.index or 0, kg))
+    ballastKg = kg
+  end
+  carPh.controllerInputs[2] = kg
+end
 
 -- another kart within 3.5 m ahead (way 1) or behind (way -1) of this one, and within 1.6 m either side of its way
 local function kartNear(way)
@@ -132,6 +150,17 @@ local function kartBeside()
   end
   return 0
 end
+-- the steering the road's own bend takes just ahead of a kart (a share of the lock, positive to the right): the bend of
+-- AC's AI line over the next few metres. 0 where the track has no line.
+local function bendAhead(me, sim)
+  if me == nil or sim == nil or sim.trackLengthM < 50 or not ac.hasTrackSpline() then return 0 end
+  local function at(m) return ac.trackProgressToWorldCoordinate((me.splinePosition + m / sim.trackLengthM) %% 1, true) end
+  local a, b, c = at(-3), at(3), at(9)
+  local ux, uz, vx, vz = b.x - a.x, b.z - a.z, c.x - b.x, c.z - b.z
+  local right = math.atan2(ux * vz - uz * vx, ux * vx + uz * vz)         -- how far the way turns over 6 m (rad)
+  return math.max(-1, math.min(1, math.deg(math.atan(WHEELBASE * right / 6)) / WHEEL_LOCK))
+end
+local bend = 0
 local sinceGreen = 0
 local crashClock, crashCooldown = 0, 0
 local trace, steerHist, speedHist, traceAt = {}, {}, {}, 1
@@ -160,6 +189,7 @@ ac.replaceClutch(function (engineVelocity, rootVelocity, engineInertia, rootIner
 end)
 
 function script.update(dt)
+  updateBallast()
   local isAI = carPh.inputMethod == ac.InputMethod.AI
   local steerAsked = carPh.steer or 0                -- the driver's (or AI's) steering, before the script touches it
   if math.abs(steerAsked) > 1.01 then steerDeg = true end                -- steering read as degrees, not -1..1
@@ -194,6 +224,7 @@ function script.update(dt)
     nearClock = 0.1
     queued = carPh.speedKmh < 2 and kartNear(1)
     beside = sinceGreen < 15 and carPh.speedKmh < 30 and kartBeside() or 0
+    bend = sinceGreen < 15 and bendAhead(csAI, sim) or 0
   end
   local startAid = sinceGreen < 15 and not inPits
   if isAI and not held and not inPits then
@@ -217,9 +248,12 @@ function script.update(dt)
     if startAid then
       -- off the grid, the karts go straight in their columns until they are rolling: with 36 karts, the 4th row's
       -- pair asked ~90%% lock towards each other for the line between them, met side by side and stopped the rows
-      -- behind. 12%% of lock below 20 km/h, all of it by 35 km/h.
+      -- behind. 12%% of lock below 20 km/h, all of it by 35 km/h. On top of it, what the road's own bend takes, its way
+      -- only, and half as much again: Farroupilha's first corner starts at the line, and held to 12%% the kart ran wide,
+      -- lifted at 18 km/h, so never got its lock back, and stopped by the tyres.
       local g = math.min(1, math.max(0, (carPh.speedKmh - 20) / 15))
-      lim = math.min(lim, unit * (0.12 + 0.88 * g))
+      local own = s * bend > 0 and 1.5 * math.abs(bend) or 0
+      lim = math.min(lim, unit * (0.12 + own + 0.88 * g))
     end
     if math.abs(s) > lim then s = s > 0 and lim or -lim end
     if startAid and carPh.speedKmh < 30 then
@@ -433,7 +467,7 @@ function script.update(dt)
       local drag = 0.5 * (carPh.airDensity or 1.2) * CDA * v * v
       ac.log(string.format('techspeed car %%d steady: %%.1f km/h for %%.0f s at %%.0f rpm, engine %%.1f Nm x %%.3f -> drive '
         .. '%%.0f N, air drag %%.0f N, so rolling %%.0f N = %%.4f x weight (if flat)', id, v * 3.6, steadyTime, carPh.rpm,
-        carPh.engineTorque or 0, carPh.gearsFinalRatio or 0, drive, drag, drive - drag, (drive - drag) / (MASS * 9.81)))
+        carPh.engineTorque or 0, carPh.gearsFinalRatio or 0, drive, drag, drive - drag, (drive - drag) / ((MASS + ballastKg) * 9.81)))
     end
   else
     steadyTime = 0
@@ -445,10 +479,10 @@ function script.update(dt)
     if coastTime > 1.5 then
       local vm, decel = coastSumV / coastTime, (coastV0 - v) / coastTime
       local drag = 0.5 * (carPh.airDensity or 1.2) * CDA * vm * vm
-      local roll = MASS * decel - drag
+      local roll = (MASS + ballastKg) * decel - drag
       ac.log(string.format('techspeed car %%d coast: %%.1f s from %%.1f to %%.1f km/h, %%.3f m/s2: %%.0f N in all, air drag '
         .. '%%.0f N (CdA %%.2f), so rolling %%.0f N = %%.4f x weight', id, coastTime, coastV0 * 3.6, v * 3.6, decel,
-        MASS * decel, drag, CDA, roll, roll / (MASS * 9.81)))
+        (MASS + ballastKg) * decel, drag, CDA, roll, roll / ((MASS + ballastKg) * 9.81)))
     end
     coastTime = 0
   end
@@ -496,6 +530,17 @@ def hardpoints(nodes, baked):
     hp["bbox"] = (allp.min(0), allp.max(0))
     hp["lift"] = float(bb.node_world(nodes, "BODY")[2, 3])      # frame ride height over the stock layout
     return hp
+
+
+def ballast_points(nodes, baked):
+    """The setup's ballast: {kg: the middle of its blocks' vertices (kart coordinates)}, from the optional meshes
+    ballast_kgNN_<colour> (their locks left out)."""
+    pts = {}
+    for b in baked:
+        if b.optional and b.name.startswith("ballast_kg") and not b.name.endswith("locks"):
+            w = bb.node_world(nodes, b.node)
+            pts.setdefault(int(b.name[10:12]), []).append(b.pos @ w[:3, :3].T + w[:3, 3])
+    return {kg: np.vstack(p).mean(0) for kg, p in sorted(pts.items())}
 
 
 def tangents(pos, nrm, uv, tris):
@@ -925,6 +970,7 @@ def build_kn5(nodes, baked, y_cog, tex_dir, root_name, tyre_wear=None, far_tyres
             mesh.material_id = mats[b.material]
             mesh.cast_shadows = MATERIALS.get(b.material, {}).get("alpha", 1.0) >= 1.0
             mesh.transparent = not mesh.cast_shadows
+            mesh.visible = not b.optional               # the setup's ballast: shown by extension/ballast.lua
             parent = ac_nodes.get(b.node, ac_nodes["BODY"])
             parent.children.append(mesh)
             if b.material == "tyre":
@@ -1092,12 +1138,14 @@ def data_files(car_id, car, hp):
     # clutch with the same centrifugal clutch and thermal model as the BeamNG build (CLUTCH_SCRIPT). Without CSP the
     # script doesn't run: the forced autoclutch below engages between clutch_engage's rpm, no heat, N and R as before.
     lock = max(t for _, t in car["torque"]) * car["clutch_lock"]
+    # the setup's ballast: its weight at the middle of the most of it (two bars filling the v2's box, the v1's full stack)
+    ballast_at = "vec3(%.4f, %.4f, %.4f)" % tuple(ac(hp["ballast"][BALLAST_MAX])) if hp.get("ballast") else "nil"
     brake0, brake1 = car.get("brake_clutch") or (2.0, 3.0)        # no interlock: a pedal never gets there
     files["script.lua"] = CLUTCH_SCRIPT % dict(lock=lock, rpm0=car["clutch_engage"][0], rpm1=car["clutch_engage"][1],
                                                brake0=brake0, brake1=brake1, mass_kg=car["mass"] + 3,   # + wheel spin
                                                cda=car["drag_area"], r_tyre=rr, steer_lock=car["steer_lock"],
                                                wheel_lock=car["steer_lock"] / car["steer_ratio"], wheelbase=wb,
-                                               **CLUTCH_THERMALS)
+                                               ballast_at=ballast_at, **CLUTCH_THERMALS)
     files["drivetrain.ini"] = ini([
         ("HEADER", [("VERSION", 3)]),
         ("TRACTION", [("TYPE", "RWD")]),
@@ -1236,7 +1284,11 @@ def data_files(car_id, car, hp):
       + ([("FRONT_BIAS", [("SHOW_CLICKS", 0), ("TAB", "GENERIC"), ("NAME", "Brake Bias"), ("MIN", 20), ("MAX", 45),
                           ("STEP", 1), ("POS_X", 0.5), ("POS_Y", 2), ("HELP", "HELP_BRAKE_BIAS")])]
          if car["brake_front_share"] > 0 else [])
-      + setup_adjustments(car))
+      + setup_adjustments(car)
+      # the ballast (Custom Shaders Patch: the physics script adds the weight, extension/ballast.lua shows the blocks)
+      + ([("CUSTOM_SCRIPT_ITEM_BALLAST", [("ID", "BALLAST"), ("DEFAULT", 0), ("SHOW_CLICKS", 0), ("TAB", "GENERIC"),
+                                          ("NAME", "Ballast (kg)"), ("MIN", 0), ("MAX", BALLAST_MAX), ("STEP", 1),
+                                          ("POS_X", 0.5), ("POS_Y", 4)])] if hp.get("ballast") else []))
 
     files["electronics.ini"] = ini([("ABS", [("SLIP_RATIO_LIMIT", 0.1), ("CURVE", ""), ("PRESENT", 0), ("ACTIVE", 0), ("RATE_HZ", 100)]),
                                     ("TRACTION_CONTROL", [("SLIP_RATIO_LIMIT", 0.1), ("CURVE", ""), ("PRESENT", 0), ("ACTIVE", 0),
@@ -1534,6 +1586,38 @@ end
        ", ".join("['%s'] = true" % s for s in sorted(worn_skins))))
 
 
+def csp_ballast(out):
+    """extension/ballast.lua: the setup's ballast blocks (the model's hidden ballast_kgNN_* meshes), the set for the kg the
+    physics script reports (CSP)."""
+    ext = os.path.join(out, "extension", "ext_config.ini")
+    n = open(ext, encoding="utf-8").read().count("[SCRIPT_")
+    with open(ext, "a", encoding="utf-8", newline="\r\n") as f:
+        f.write("\n[SCRIPT_%d]\n; the setup's ballast blocks beside the seat\nSCRIPT = ballast.lua\n" % n)
+    open(os.path.join(out, "extension", "ballast.lua"), "w", encoding="utf-8", newline="\n").write(
+        """-- The setup's ballast blocks beside the seat.
+-- The model carries each weight's blocks, hidden (ballast_kgNN_<colour>, NN the kg); the car physics script adds the
+-- weight the setup asks for and puts its kg in its controller input 2, and this Custom Shaders Patch car script shows
+-- that weight's blocks. Where the physics isn't there to ask (a replay, another driver's kart online) none show.
+local sets = {}
+for kg = 1, %d do
+  sets[kg] = ac.findMeshes(string.format('ballast_kg%%02d_?', kg))
+  sets[kg]:setVisible(false)                                            -- as the model has them, after a reload too
+end
+local shown = 0
+
+function script.update(dt)
+  local ph = ac.getCarPhysics(car.index)
+  local kg = ph and math.floor(ph.scriptControllerInputs[2] + 0.5) or 0
+  if not sets[kg] then kg = 0 end
+  if kg == shown then return end
+  if shown > 0 then sets[shown]:setVisible(false) end
+  if kg > 0 then sets[kg]:setVisible(true) end
+  shown = kg
+  ac.debug('ballast kg shown', shown)
+end
+""" % BALLAST_MAX)
+
+
 def shadow_png(path, w, h, blur):
     img = Image.new("L", (128, 128), 255)
     d = ImageDraw.Draw(img)
@@ -1576,8 +1660,9 @@ def export(car_id, out_root):
     car = CARS[car_id]
     src = os.path.join(ROOT, "source", car["source"], car["source"] + ".blend")
     bb.open_source(src)
-    nodes, baked = bb.collect()
-    hp = hardpoints(nodes, baked)
+    nodes, baked = bb.collect(optional=True)
+    hp = hardpoints(nodes, [b for b in baked if not b.optional])
+    hp["ballast"] = ballast_points(nodes, baked)
     out = os.path.join(out_root, car_id)
     if os.path.isdir(out):
         shutil.rmtree(out)
@@ -1602,9 +1687,10 @@ def export(car_id, out_root):
     k = build_kn5(nodes, baked, y_cog, tex_dir, car_id, tyre_wear=wear)
     tris, lods = [sum(len(b.tris) for b in baked)], []
     for suffix, _, _, reduction in AC_LODS[1:]:
-        _, lod_baked = bb.collect(reduction)
         near = suffix in TYRE_WEAR_LODS
-        lod = build_kn5(nodes, merge_baked(lod_baked), y_cog, tex_dir, car_id + suffix,
+        _, lod_baked = bb.collect(reduction, optional=near)        # the ballast too, near (kept apart, by name)
+        lod_baked = merge_baked([b for b in lod_baked if not b.optional]) + [b for b in lod_baked if b.optional]
+        lod = build_kn5(nodes, lod_baked, y_cog, tex_dir, car_id + suffix,
                         tyre_wear=wear if near else None, far_tyres=bool(wear) and not near)
         for n, _, _ in kn5.walk(lod.root):          # away from the cockpit AC turns the low-detail wheel
             if n.name == "STEER_HR":
@@ -1634,6 +1720,8 @@ def export(car_id, out_root):
     skins = built_skins(os.listdir(skins_src))
     if wear:
         csp_tyre_wear(out, [s for s in skins if os.path.exists(os.path.join(skins_src, s, "tyre.png"))])
+    if hp["ballast"]:
+        csp_ballast(out)
     for skin in skins:
         sd = os.path.join(out, "skins", skin)
         os.makedirs(sd)

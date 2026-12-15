@@ -19,7 +19,7 @@ sys.path.insert(0, HERE)
 import blender_bridge as bb  # noqa: E402
 import collada  # noqa: E402
 from cars import ACTIVE_CARS, BUILD_VARIANTS, CARS, built_skins, governed_torque  # noqa: E402
-from export_ac import BRAKE_POWER, CLUTCH_THERMALS, hardpoints  # noqa: E402
+from export_ac import BRAKE_POWER, CLUTCH_THERMALS, ballast_points, hardpoints  # noqa: E402
 from kart_model import (COL_BASE, COL_PLATE_Z, DRIVER_EYE_BACK, DRIVER_EYE_X, DRIVER_EYE_Z, FLOOR_Z,  # noqa: E402
                         ONBOARD_CAMERAS, PEDAL_TRAVEL, SEAT_OFFSET_X, STEER_ARM_END, TIE_ROD_IN_BACK, TIE_ROD_IN_X,
                         Y_F, Y_R, onboard_camera, warp_y)
@@ -305,7 +305,9 @@ def mesh_sets(variant, nodes, baked):
     groups = {}
     for b in baked:
         node = b.node
-        if node == "BODY":
+        if b.optional and b.name.startswith("ballast_kg"):      # the setup's ballast: a mesh per weight
+            key = pre + b.name[:12]
+        elif node == "BODY":
             base = b.name.rsplit("_", 1)[0] if b.name.rsplit("_", 1)[-1].isdigit() else b.name   # "<part>_<material>"
             key = pre + ("plastic" if b.name in PLASTIC_PARTS or base in PLASTIC_PARTS
                          else "struts" if base.startswith("frame_protector_strut") else "body")
@@ -1166,6 +1168,33 @@ def chassis_part(variant, car, hp, nodes, mesh_keys, part_points):
                 # on the seat pan's rails (front c3, back c4) and the seat back's top; no rigifier (OCCUPANT_NODE_MIN)
                 **{"$occupant_attachnode" + k: n for k, n in zip(("FR", "FL", "RR", "RL", "TR", "TL"), OCCUPANT_NODES)}}}]
 
+    # the setup's ballast (the Ballast slot, empty by default): a part per weight, its blocks' mesh and a node of that
+    # weight at their middle, held to the nearest frame nodes, each beam a quarter as stiff as the frame node's own beams
+    # (on top of them, its share of the step's budget) and no stiffer than the ballast's mass allows
+    ballast_slot, ballast = "techspeed_ballast_" + variant, {}
+    for kg, c in sorted(hp.get("ballast", {}).items()):
+        near = sorted((float(np.linalg.norm(pos[b] - c)), b) for b in struct
+                      if mass[b] >= MOUNT_MIN_MASS and b not in ("ref", "up", "col"))[:4]   # (frame, not the aim nodes)
+        rows = []
+        for _d, b in near:
+            k = min(0.25 * kcap * mass[b] / deg[b], kcap * kg / len(near), K_MAX)
+            mm = min(0.25 * mass[b] / deg[b], kg / len(near))
+            rows.append(["blst", b, {"beamSpring": int(k), "beamDamp": round(min(0.6 * math.sqrt(k * mm), 1600 * mm), 1)}])
+        ballast["%s_%02d" % (ballast_slot, kg)] = {
+            "information": {"authors": "", "name": "Ballast %d kg" % kg, "value": 10 * kg},
+            "slotType": ballast_slot,
+            "flexbodies": [["mesh", "[group]:", "nonFlexMaterials"], [pre + "ballast_kg%02d" % kg, ["kart_chassis"]]],
+            "nodes": [["id", "posX", "posY", "posZ"],
+                      {"selfCollision": False, "collision": False, "nodeMaterial": "|NM_METAL", "frictionCoef": 0.6,
+                       "group": "techspeed_ballast", "nodeWeight": kg},
+                      ["blst", *r3(bng(c))], {"group": ""}],
+            "beams": [["id1:", "id2:"],
+                      {"beamType": "|NORMAL", "beamPrecompression": 1, "beamLongBound": 1, "beamShortBound": 1},
+                      {"beamDeform": "FLT_MAX", "beamStrength": "FLT_MAX"}, *rows],
+        }
+    if ballast:
+        print("  %s ballast node held to %s" % (variant, ", ".join(r[1] for r in rows)))
+
     part = {
         "information": {"authors": "", "name": "Techspeed %s chassis" % variant.replace("_", " ").title().replace("V1", "v1"),
                         "value": 4000},
@@ -1174,7 +1203,7 @@ def chassis_part(variant, car, hp, nodes, mesh_keys, part_points):
                    ["techspeed_engine_" + family(variant), ["techspeed_engine_" + family(variant)], [],
                     "techspeed_engine_%s" % ("gx390" if family(variant) == "rental" else "125"), "Engine", {"coreSlot": True}],
                    ["paint_design", ["paint_design"], [], "techspeed_livery_1", "Livery"],
-                   occupant_slot()],
+                   occupant_slot()] + ([[ballast_slot, [ballast_slot], [], "", "Ballast"]] if ballast else []),
         "refNodes": [["ref:", "back:", "left:", "up:"], ["ref", "rac", "c3l", "up"]],
         # the tuning menu (Vehicle Config, Tuning), as AC's setup screen has them; each starts at the kart's own
         "variables": [VARIABLE_COLUMNS,
@@ -1225,7 +1254,7 @@ def chassis_part(variant, car, hp, nodes, mesh_keys, part_points):
         "mainTank": {"energyType": "gasoline", "fuelCapacity": car["fuel_max"], "startingFuelCapacity": "$fuel",
                      "fuel": {"[engineGroup]:": ["fuel"]}},
     }
-    return part
+    return part, ballast
 
 
 def engine_part(car_id, car, variant, r_tyre):
@@ -1372,8 +1401,9 @@ def export(out_root):
         car_ids = [c for c in CARS if CARS[c]["variant"] == variant]
         car0 = CARS[car_ids[0]]
         bb.open_source(os.path.join(ROOT, "source", variant, variant + ".blend"))
-        nodes, baked = bb.collect()
-        hp = hardpoints(nodes, baked)
+        nodes, baked = bb.collect(optional=True)
+        hp = hardpoints(nodes, [b for b in baked if not b.optional])
+        hp["ballast"] = ballast_points(nodes, baked)
         meshes = mesh_sets(variant, nodes, baked)
         mats = sorted({s[0] for subs in meshes.values() for s in subs})
         # the steering wheel prop is laid out like steer_01a but kept in the vehicle's own DAE, so (as the
@@ -1394,8 +1424,9 @@ def export(out_root):
         collada.write(os.path.join(vdir, "tskart_%s.dae" % variant), [(k, v, place(k)) for k, v in meshes.items()],
                       mats)
         print("  %s: %d triangles" % (variant, sum(len(s[4]) for subs in meshes.values() for s in subs)))
-        jb["techspeed_chassis_" + variant] = chassis_part(variant, car0, hp, nodes, set(meshes),
-                                                          part_points(meshes, "tskart_%s_" % variant))
+        jb["techspeed_chassis_" + variant], ballast = chassis_part(variant, car0, hp, nodes, set(meshes),
+                                                                   part_points(meshes, "tskart_%s_" % variant))
+        jb.update(ballast)
         for cid in car_ids:
             eng_key = cid.split("_")[-1]
             ename = {"9hp": "gx270", "11hp": "gx340", "13hp": "gx390", "125": "125"}[eng_key]

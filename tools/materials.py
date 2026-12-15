@@ -16,11 +16,13 @@ MATERIALS = {
     "carbon":           dict(color=(1, 1, 1), metal=0.0, rough=0.2, texture="carbon.png"),
     # frame
     "chassis_gunmetal": dict(color=(0.16, 0.165, 0.17), metal=0.6, rough=0.45),
-    "chassis_black":    dict(color=(0.03, 0.03, 0.03), metal=0.2, rough=0.45),
     # the protector's pipes (and the seat's and pedals' frames): metallic black powder coat (as plain black paint they
     # read grey in game, the user). In AC sharp sun glints but little of the sky (ac_fresnel: fresnelC, fresnelMaxLevel,
     # as Kunos' black metal): at 0.10 / 0.20 the sky washed them grey beside the frame, the user
     "protector":        dict(color=(0.02, 0.02, 0.022), metal=0.5, rough=0.35, ac_fresnel=(0.02, 0.08)),
+    # the rental's frame and the tubes of its tie rods: the same metallic black (steering-pedals-front-axle.jpg). As
+    # plain paint (metal 0.2) the sun washed the frame grey in the front wheel camera, the user
+    "chassis_black":    dict(color=(0.02, 0.02, 0.022), metal=0.5, rough=0.35, ac_fresnel=(0.02, 0.08)),
     # metal parts
     "steel":            dict(color=(0.75, 0.75, 0.76), metal=1.0, rough=0.18),
     # the bolts, nuts and studs: a darker, duller steel than the polished wheels (the user: they read chromed)
@@ -66,7 +68,12 @@ MATERIALS = {
     "engine_red":       dict(color=(0.75, 0.02, 0.03), metal=0.0, rough=0.3),
     "air_filter":       dict(color=(0.03, 0.30, 0.18), metal=0.0, rough=0.9),   # green cone filter
     "oil_cap":          dict(color=(0.95, 0.72, 0.05), metal=0.0, rough=0.4),    # yellow oil filler caps
-    "floor_alu":        dict(color=(0.74, 0.75, 0.77), metal=1.0, rough=0.38),   # plain bolted floor plate
+    # the setup's ballast blocks (kart_model.BALLAST_BLOCKS): painted steel, one colour per weight
+    "ballast_white":    dict(color=(0.86, 0.87, 0.85), metal=0.0, rough=0.45),
+    "ballast_yellow":   dict(color=(0.93, 0.70, 0.04), metal=0.0, rough=0.45),
+    "ballast_red":      dict(color=(0.70, 0.03, 0.03), metal=0.0, rough=0.45),
+    "ballast_black":    dict(color=(0.03, 0.03, 0.03), metal=0.0, rough=0.45),
+    "floor_alu":       dict(color=(0.74, 0.75, 0.77), metal=1.0, rough=0.38),   # plain bolted floor plate
     "floor_tread":      dict(color=(1, 1, 1), metal=0.4, rough=0.35, texture="tread_plate.png"),
     "radiator":         dict(color=(1, 1, 1), metal=0.6, rough=0.5, texture="radiator.png"),
     "radiator_shroud":  dict(color=(1, 1, 1), metal=0.0, rough=0.3, texture="radiator_shroud.png"),

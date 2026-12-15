@@ -315,6 +315,7 @@ class Part:
     material: str
     mesh: ml.Mesh
     hidden: bool = False      # an alternative kept in the source but not exported (hidden from render)
+    optional: bool = False    # exported hidden, for the game to show (the setup's ballast): hidden from render too
 
 
 @dataclass
@@ -326,6 +327,7 @@ class Scene:
     panels: dict = field(default_factory=dict)   # panel name -> (u_range, v_range) for the painter
     info: dict = field(default_factory=dict)     # hard points for physics exporters
     hide_new: bool = False                       # parts added while set are hidden alternatives
+    optional_new: bool = False                   # parts added while set are optional (Part.optional)
 
     @property
     def family(self):
@@ -335,7 +337,7 @@ class Scene:
         self.nodes.append(Node(name, parent, np.eye(4) if matrix is None else matrix))
 
     def add(self, name, material, mesh, node="BODY"):
-        self.parts.append(Part(name, node, material, mesh, self.hide_new))
+        self.parts.append(Part(name, node, material, mesh, self.hide_new, self.optional_new))
 
     def world(self, node_name):
         m = np.eye(4)
@@ -881,6 +883,7 @@ def build(variant):
             _sidepods_rental(sc)
         elif p.get("small_pods"):
             _pods_v1(sc)
+            _ballast_pins_v1(sc, chassis)
     if variant == "racing":
         _rear_bumper(sc, variant)
     else:
@@ -1150,14 +1153,14 @@ def _steering_linkage(sc, col_base, d):
                         12, origin=(0, 0, 0), axis=(1.0, 0, 0), closed_ends=True)
         inner = ml.merge([stub, _rod_end_eye((0, 0, 0))])
         inner.sharp_angle = 50
-        sc.add("tie_rod_" + key, "steel", inner, "TIEROD_" + key)
+        sc.add("tie_rod_" + key, "steel", inner, "TIEROD_" + key)            # rod ends steel, the tubes black
         t_end = length - TIE_ROD_GAP
         tube = ml.lathe([(0.0, 0.009), (0.0065, 0.009), (0.0065, 0.033), (0.0095, 0.033), (0.0095, 0.045),
                          (0.0085, 0.045), (0.0085, t_end), (0.0, t_end)],
                         12, origin=(0, 0, 0), axis=(1.0, 0, 0), closed_ends=True)
-        outer = ml.merge([tube, _rod_end_eye((0, 0, 0))])
-        outer.sharp_angle = 50
-        sc.add("tie_rod_out_" + key, "steel", outer, "TIEROD_%s_OUT" % key)
+        tube.sharp_angle = 50
+        sc.add("tie_rod_tube_" + key, "chassis_black", tube, "TIEROD_%s_OUT" % key)
+        sc.add("tie_rod_out_" + key, "steel", _rod_end_eye((0, 0, 0)), "TIEROD_%s_OUT" % key)
 
 
 _STRETCH_PARTS = ("frame_rail", "frame_inner", "floor", "protector", "sidepod", "pod_top", "pod_caps", "pod_inner",
@@ -1176,6 +1179,8 @@ def _stretch(sc):
             v[:, 1] = warp_y(v[:, 1])
         else:
             c = (v[:, 1].min() + v[:, 1].max()) / 2
+            if part.name.startswith("ballast_"):       # the ballast moves with its holder (each block on its own
+                c = sc.info["ballast_y"]               # moved apart from the others and out of the v2's box)
             v[:, 1] += float(warp_y(c)) - c
     for n in sc.nodes:
         if n.parent == "BODY":
@@ -2389,6 +2394,45 @@ def _gx_clear_z(y):
 # drawn, its inner edge close to the seat, the ballast box right against the seat's side, and the fuel well twice the
 # size, across nearly the whole top at the rear end)
 BALLAST_BOX = (-0.150, 0.200, (0.428, 0.366))     # (against the pod's inner wall, just wider than the weights: the user)
+# The setup's ballast (AC's setup screen, BeamNG's Ballast slot): painted steel blocks, a colour per weight (the user, from
+# the karts at Velopark; no colour code was found in use elsewhere): white 1 kg, yellow 2, red 5, black 10. A weight is
+# made of the fewest blocks, the heaviest first (19 kg: 10 + 5 + 2 + 2), from none to BALLAST_MAX. Each weight's blocks
+# are meshes of their own (ballast_kgNN_<colour>), exported hidden for the games to show (Part.optional). On the v2 they
+# are bars of one width standing in the ballast box, as tall as it, their length by weight (BALLAST_BAR_W), held down
+# by its closed strap and locked to it (BALLAST_LOCK); on the v1, which had two upright pins in the same place (fitted after
+# the photos, the user), bricks of one footprint lying on the pins, their thickness by weight (BALLAST_BRICK).
+BALLAST_BLOCKS = ((10, "ballast_black"), (5, "ballast_red"), (2, "ballast_yellow"), (1, "ballast_white"))
+BALLAST_MAX = 20                   # kg; two 10 kg bars fill the v2's box
+BALLAST_STEEL = 7850.0             # kg/m3
+BALLAST_BAR_W = 0.054              # v2: the bars' width (the box's depth their height: 10 kg ~13 cm long)
+BALLAST_SLOT = 0.008               # v2: the strap's slot, between its rails
+BALLAST_LOCK = (0.004, 0.013, 0.0025)   # v2: each bar's tab (thickness, over the bar), the locking pin's radius
+BALLAST_BRICK = (0.060, 0.260)     # v1: width, length (10 kg: 82 mm thick; long, for a low stack and short pins)
+BALLAST_PINS_V1 = ((-0.210, 0.050), 0.030, 0.008, 0.012)    # the bricks' y span, the pins in from its ends, their radius
+                                                            # and how far over the full stack; x the box's middle
+
+
+def ballast_blocks(kg):
+    """The blocks making up kg of ballast, heaviest first: [(kg, material), ...]."""
+    out = []
+    for w, mat in BALLAST_BLOCKS:
+        while kg >= w:
+            out.append((w, mat))
+            kg -= w
+    return out
+
+
+def _add_ballast(sc, kg, blocks, fittings=None):
+    """kg's ballast meshes (optional): blocks {material: [meshes]}, fittings [meshes] in steel (the v2's locks)."""
+    sc.optional_new = True
+    for mat, ms in blocks.items():
+        m = ml.merge(ms)
+        m.smooth = False
+        m.modifiers = [("bevel", 0.0015, 1)]
+        sc.add("ballast_kg%02d_%s" % (kg, mat[len("ballast_"):]), mat, m)
+    if fittings:
+        sc.add("ballast_kg%02d_locks" % kg, "steel", ml.merge(fittings))
+    sc.optional_new = False
 POD_L_BOWL = (0.515, -0.212, 0.062, 0.110, 0.042)       # (an ellipse, long fore and aft, nearly the top's width: the user)
 POD_L_TOP = (POD_R_TOP[0][:6] + [0.05, -0.05, -0.15, -0.25, -0.40],
              POD_R_TOP[1][:6] + [0.283, 0.296, 0.305, 0.311, 0.315])
@@ -2774,9 +2818,9 @@ def _pod_shell(sc, side):
 
 def _pod_left_fittings(sc, top_sec):
     """By the left pod (seat-adjust-bracket.jpg, sidepod-ballast-fuel.jpg, 514252952): the fuel filler in its hole, and the
-    ballast holder against its inner wall with its strap and latch (BALLAST_BOX, POD_L_BOWL). Exported closed and empty;
-    the strap swung open with the weights standing in the box is kept in the source as a hidden alternative
-    (pod_ballast_*)."""
+    ballast holder against its inner wall with its strap and latch (BALLAST_BOX, POD_L_BOWL), and the setup's ballast bars
+    standing in it (ballast_kgNN_*, optional: BALLAST_BLOCKS). The strap is exported closed; swung open, it is kept in the
+    source as a hidden alternative (pod_ballast_strap_open)."""
     ty0, ty1, (wo, wi) = BALLAST_BOX
     bx, by, _ax, _ay, _depth = POD_L_BOWL
 
@@ -2800,73 +2844,118 @@ def _pod_left_fittings(sc, top_sec):
         [(0.0, 0.0), (0.029, 0.0), (0.029, 0.0045), (0.027, 0.006), (0.0, 0.006)], 24,
         origin=(cx, cy + 0.068, floor_z - 0.004), axis=(0, 0, 1), closed_ends=True))
 
-    # the ballast holder: a box open at the top, on the floor plate, its top just under the pod top's inner edge
-    def box_top(y):
-        return top_sec(y)[-1][2] - 0.004
+    # the ballast holder: a box open at the top, on the floor plate, its top level at the height of the pod top's inner
+    # edge at its front end, where that is lowest (it followed the edge, rising to the back, and the strap stood clear of
+    # the weights there: the user)
     zb = FLOOR_Z + 0.004
+    z_top = min(top_sec(y)[-1][2] for y in np.linspace(ty0, ty1, 8)) - 0.004
     yy = np.linspace(ty0, ty1, 8)
-    u_secs = [[(-wo, y, box_top(y)), (-wo, y, zb), (-wi, y, zb), (-wi, y, box_top(y))] for y in yy]
+    u_secs = [[(-wo, y, z_top), (-wo, y, zb), (-wi, y, zb), (-wi, y, z_top)] for y in yy]
     hold = ml.loft(u_secs, closed=False)
     ends = []
     for y in (ty0, ty1):
-        v = np.array([(-wo, y, zb), (-wi, y, zb), (-wi, y, box_top(y)), (-wo, y, box_top(y))])
+        v = np.array([(-wo, y, zb), (-wi, y, zb), (-wi, y, z_top), (-wo, y, z_top)])
         ends.append(ml.Mesh(v, [(0, 1, 2, 3)], [((0, 0), (1, 0), (1, 1), (0, 1))], smooth=False))
     hold = ml.merge([hold] + ends)
     hold.smooth = False
     hold.modifiers = [("solidify", 0.003)]
     sc.add("pod_ballast_box", "black_plastic", hold)
 
-    # the strap: a 4 cm steel flat bar along the box's top from the hinge at its rear end, slotted (a long slot at each
-    # end, short ones between), its front end hooked under the T-handle
+    # the strap: a 4 cm steel flat bar lying on the box's top and the weights' from the hinge at its rear end, its two
+    # rails either side of one long slot (the weights' tabs come up through it, BALLAST_LOCK), bridged at the ends; its
+    # front end hooked under the T-handle
     xc = -(wo + wi) / 2
     y_hinge, y_front = ty0 + 0.008, ty1 + 0.004
-    z_hinge = box_top(ty0) + 0.007
+    z_strap = z_top + 0.002                           # the bar's middle: 4 mm thick, on the box's top
+    z_hinge = z_strap
     length = y_front - y_hinge
-    solid = [(0.0, 0.05), (0.33, 0.38), (0.45, 0.50), (0.57, 0.62), (0.95, 1.0)]   # along it, from the hinge
+    rail_x, rail_w = (BALLAST_SLOT + 0.040) / 4, (0.040 - BALLAST_SLOT) / 2
+    solid = [(y_hinge, ty0 + 0.040), (ty1 - 0.001, y_front)]          # the bridges (the weights stop 5 mm short)
 
     def strap_mesh(ang):
         ms = []
-        for side_x in (-0.0135, 0.0135):             # the bar either side of its narrow slots
-            ms.append(ml.box((xc + side_x, y_hinge + length / 2, 0.0), (0.016, length, 0.004)))
-        for a_, b_ in solid:                          # and between them
-            ms.append(ml.box((xc, y_hinge + length * (a_ + b_) / 2, 0.0), (0.012, length * (b_ - a_), 0.004)))
+        for side_x in (-rail_x, rail_x):
+            ms.append(ml.box((xc + side_x, y_hinge + length / 2, 0.0), (rail_w, length, 0.004)))
+        for a_, b_ in solid:
+            ms.append(ml.box((xc, (a_ + b_) / 2, 0.0), (BALLAST_SLOT + 0.002, b_ - a_, 0.004)))
         ms.append(ml.box((xc, y_front + 0.010, 0.004), (0.016, 0.022, 0.004)))      # the hook's tongue
         m = ml.merge(ms)
         v = m.verts.copy()
-        # lying on the box's top all along (it rises to the back with the pod), then turned up on the hinge
-        v[:, 2] += np.array([box_top(min(max(y, ty0), ty1)) + 0.007 for y in v[:, 1]])
+        # lying on the box's top, then turned up on the hinge
+        v[:, 2] += z_strap
         c, s_ = math.cos(ang), math.sin(ang)
         dy, dz = v[:, 1] - y_hinge, v[:, 2] - z_hinge
         v[:, 1], v[:, 2] = y_hinge + dy * c - dz * s_, z_hinge + dy * s_ + dz * c
         m.verts = v
         return m
 
-    hinge = ml.lathe([(0.005, -0.022), (0.005, 0.022)], 12, origin=(xc, y_hinge, z_hinge - 0.004), axis=(1, 0, 0),
+    hinge = ml.lathe([(0.005, -0.022), (0.005, 0.022)], 12, origin=(xc, y_hinge, z_hinge - 0.001), axis=(1, 0, 0),
                      closed_ends=True)
     sc.add("pod_ballast_lid", "black_anodized", ml.merge([strap_mesh(0.0), hinge]))
     # the T-handle at the box's front end that the strap's hook goes under: a post and a cross bar
-    tz = box_top(ty1)
+    tz = z_top
     latch = [ml.box((xc, ty1 + 0.028, tz - 0.002), (0.03, 0.026, 0.008)),
              ml.lathe([(0.0045, 0.0), (0.0045, 0.030)], 10, origin=(xc, ty1 + 0.028, tz), axis=(0, 0, 1), closed_ends=True),
              ml.lathe([(0.006, -0.022), (0.006, 0.022)], 10, origin=(xc, ty1 + 0.028, tz + 0.034), axis=(1, 0, 0),
                       closed_ends=True)]
     sc.add("pod_ballast_latch", "steel", ml.merge(latch))
 
-    # hidden alternative: the strap swung up on its hinge, and the weights standing in the box, handles up
+    # hidden alternative: the strap swung up on its hinge
     sc.hide_new = True
     sc.add("pod_ballast_strap_open", "black_anodized", strap_mesh(math.radians(65)))
-    wts = {"steel": [], "tank_plastic": [], "oil_cap": [], "engine_red": []}
-    y = ty1 - 0.006
-    for ln, mat in ((0.17, "steel"), (0.055, "tank_plastic"), (0.055, "oil_cap"), (0.055, "engine_red")):
-        yc = y - ln / 2
-        zt_ = box_top(yc) - 0.022
-        wts[mat].append(ml.box((xc, yc, (zb + zt_) / 2), (0.054, ln - 0.002, zt_ - zb)))
-        wts["steel"].append(ml.tube([(xc, yc - 0.015, zt_ - 0.002), (xc, yc - 0.015, zt_ + 0.014),
-                                     (xc, yc + 0.015, zt_ + 0.014), (xc, yc + 0.015, zt_ - 0.002)], 0.002, 6))
-        y -= ln + 0.002
-    for mat, ms in wts.items():
-        sc.add("pod_ballast_" + mat, mat, ml.merge(ms))
     sc.hide_new = False
+
+    # the setup's ballast: bars standing in the box from its front end back, the heaviest first, as tall as the box so
+    # the closed strap holds them down. Each has a tab up through the strap's slot, and a pin through the tab over the
+    # strap locks it shut (BALLAST_LOCK): a lever's eye, a head at one end, the tail bent down at the other.
+    bw = BALLAST_BAR_W
+    bh = z_top - zb
+    per_m = BALLAST_STEEL * bw * bh
+    sc.info["ballast_y"] = (ty0 + ty1) / 2              # (_stretch moves them with the box)
+    tab_t, tab_up, pin_r = BALLAST_LOCK
+    z_pin = z_strap + 0.002 + pin_r                   # resting on the strap's rails
+    for kg in range(1, BALLAST_MAX + 1):
+        bars, locks, y = {}, [], ty1 - 0.005
+        for w, mat in ballast_blocks(kg):
+            ln = w / per_m
+            yc = y - ln / 2
+            bars.setdefault(mat, []).append(ml.box((xc, yc, zb + bh / 2), (bw, ln - 0.002, bh)))
+            tl = min(0.020, ln - 0.008)               # the tab, along the bar (the 1 kg bar is ~13 mm long)
+            locks.append(ml.box((xc, yc, z_top + tab_up / 2), (tab_t, tl, tab_up)))
+            locks.append(ml.lathe([(0.0, -0.022), (pin_r, -0.022), (pin_r, 0.017), (0.0, 0.017)], 6,
+                                  origin=(xc, yc, z_pin), axis=(1, 0, 0), closed_ends=True))
+            locks.append(ml.lathe([(0.0, -0.025), (0.0045, -0.025), (0.0045, -0.022), (0.0, -0.022)], 6,
+                                  origin=(xc, yc, z_pin), axis=(1, 0, 0), closed_ends=True))      # the head
+            locks.append(ml.tube([(xc + 0.016, yc, z_pin), (xc + 0.024, yc, z_pin), (xc + 0.024, yc, z_pin - 0.012)],
+                                 pin_r, 5))                                                       # the bent tail
+            y -= ln
+        _add_ballast(sc, kg, bars, locks)
+
+
+def _ballast_pins_v1(sc, chassis):
+    """The v1's ballast holder, where the v2 has its box (BALLAST_BOX, BALLAST_PINS_V1): two pins welded upright on a
+    flat bar on the floor, and the setup's ballast bricks stacked on them, the heaviest at the bottom (BALLAST_BLOCKS)."""
+    (y0, y1), inset, r, over = BALLAST_PINS_V1
+    x = -(BALLAST_BOX[2][0] + BALLAST_BOX[2][1]) / 2
+    zb = FLOOR_Z + 0.004
+    base_t = 0.006
+    sc.info["ballast_y"] = (y0 + y1) / 2              # (_stretch moves it all as one)
+    sc.add("ballast_pin_base", chassis, ml.box((x, (y0 + y1) / 2, zb + base_t / 2), (0.050, y1 - y0, base_t)))
+    bw, bl = BALLAST_BRICK
+    per_m = BALLAST_STEEL * bw * bl
+    ztop = zb + base_t + BALLAST_MAX / per_m + over    # just over the full stack (they stood ~5 cm over it: the user)
+    pins = []
+    for yp in (y0 + inset, y1 - inset):
+        pins.append(ml.lathe([(0.0, 0.0), (r, 0.0), (r, ztop - zb - 0.004), (r - 0.003, ztop - zb), (0.0, ztop - zb)],
+                             12, origin=(x, yp, zb), axis=(0, 0, 1), closed_ends=True))
+    sc.add("ballast_pins", chassis, ml.merge(pins))
+    for kg in range(1, BALLAST_MAX + 1):
+        bricks, z = {}, zb + base_t
+        for w, mat in ballast_blocks(kg):
+            t = w / per_m
+            bricks.setdefault(mat, []).append(ml.box((x, (y0 + y1) / 2, z + t / 2), (bw, bl, t - 0.001)))
+            z += t
+        _add_ballast(sc, kg, bricks)
 
 
 def _rear_bumper(sc, variant):

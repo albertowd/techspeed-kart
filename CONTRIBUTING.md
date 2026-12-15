@@ -75,13 +75,14 @@ there too but it isn't built for now (`cars.BUILD_VARIANTS`).
 
 ## The comparison video
 
-A video of about a minute for each track (Velopark and Tarumã) compares the karts in Assetto Corsa and BeamNG.drive:
-the start, corners and the lap's end, by day and by night, then an orbit round the track as day turns to night (the
-spins wait for laps driven by hand). It is made in four steps:
+A video of about a minute for each track (Velopark, Tarumã and Farroupilha) compares the karts in Assetto Corsa and
+BeamNG.drive: the start, corners and the lap's end, by day and by night, then an orbit round the track as day turns
+to night (the spins wait for laps driven by hand). It is made in four steps:
 
-- `video/<name>.toml`, one for each track (`velopark`, `taruma`): the scenes in order (place on the lap, time of day,
-  camera, side by side or slider, which game is heard) and the cameras (the kart's onboard ones, orbits round the kart
-  or the track, flythroughs along the lap). `python tools/video_storyboard.py <name>` checks it against the layout's
+- `video/<name>.toml`, one for each track (`velopark`, `taruma`, `farroupilha`): the video's `title`, its file name,
+  with the kart's and the track's versions in it; the scenes in order (place on the lap, time of day, camera, side by
+  side or slider, which game is heard) and the cameras (the kart's onboard ones, orbits round the kart or the track,
+  flythroughs along the lap). `python tools/video_storyboard.py <name>` checks it against the layout's
   AI line, numbers the lap's corners, and writes `build/video/<name>/storyboard.png` (the map and the timeline, to
   look at after every change) and `build/video/<name>/storyboard.json` (what the games' camera players will read).
 - `python tools/video_assets.py`: the pictures laid over the footage, into `build/video/assets/`: the games' logos,
@@ -104,9 +105,10 @@ spins wait for laps driven by hand). It is made in four steps:
   refuses to launch a game while one is stuck closing (exited but still listed): restart Windows then. To also keep
   Windows' own trace of the minutes before a hang, run `tools/dev/hang_trace.ps1` in an administrator's PowerShell
   before recording.
-- `python tools/video_compose.py <name>`: the video from the four takes, `build/video/<name>/<name>.mp4` (HEVC 10 bit,
-  HDR HLG, as OBS records), and `<name>_frames.jpg`, the middle of every scene, to look at. `--preview` makes a third
-  of the size, quicker. It needs ffmpeg (on the PATH, in FFMPEG, or `pip install imageio-ffmpeg`).
+- `python tools/video_compose.py <name>`: the video from the four takes, `build/video/<name>/<title>.mp4` (HEVC 10
+  bit, HDR HLG, as OBS records), named by the storyboard's `title` (set the kart's and the track's versions in it
+  first), and `<name>_frames.jpg`, the middle of every scene, to look at. `--preview` makes a third of the size,
+  quicker. It needs ffmpeg (on the PATH, in FFMPEG, or `pip install imageio-ffmpeg`).
 
 ## Linting and SonarQube
 
@@ -199,9 +201,14 @@ expect:
 - Modifiers are applied when building. Axes: x right, y forward, z up, origin on the ground halfway between the axles.
 - Objects hidden from render are not exported. Some parts come with an alternative kept in the `.blend`, hidden: the
   Honda air cleaner (the box is exported; the green cone filter, `air_filter*`, is hidden) and, on the v2, the ballast
-  box beside the left pod with its strap swung open and the weights in it (`pod_ballast_strap_open` and the weights
-  `pod_ballast_steel`, `_tank_plastic`, `_oil_cap` and `_engine_red`; the closed strap, `pod_ballast_lid`, is
-  exported). Unhide one and hide the other in Blender to switch, or set `air_cleaner` in `kart_model.VARIANTS`.
+  box's strap swung open (`pod_ballast_strap_open`; the closed one, `pod_ballast_lid`, is exported). Unhide one and
+  hide the other in Blender to switch, or set `air_cleaner` in `kart_model.VARIANTS`.
+- The setup's ballast blocks are optional parts: hidden from render and in Blender's viewport, but exported hidden for
+  the games to show (custom property `optional`; `kart_model.Part.optional`). Each weight from 1 to 20 kg has its own
+  meshes, `ballast_kgNN_<colour>` (`kart_model.BALLAST_BLOCKS`). In Assetto Corsa the setup item
+  `CUSTOM_SCRIPT_ITEM_BALLAST` is read by the physics script (`data/script.lua`), which adds the weight and passes the kg
+  to `extension/ballast.lua`, which shows that weight's meshes. In BeamNG.drive each weight is a part in the chassis'
+  `techspeed_ballast_<variant>` slot: its mesh and a node of that weight held to the frame.
 
 ### Liveries
 
@@ -346,11 +353,12 @@ the physics from the SkipBarber's, with stand-in tyres (see TODO.md).
 
 ## Tested in game
 
-- Assetto Corsa: the rentals drive at Techspeed Velopark and Tarumã, raced by the AI for the comparison videos:
-  cockpit and F6 cameras, steering, the driver's posture, the pedals and the driver's feet (with Custom Shaders
-  Patch). CSP loads the car physics script, the tyres change with the rain, and a new tyre's red line wears off.
-- BeamNG.drive 0.40: the rentals drive at both tracks, with the game's driver in the seat, the pedals moving, the
-  onboard cameras and the previews in the vehicle selector.
+- Assetto Corsa: the rentals drive at Techspeed Velopark, Tarumã and Farroupilha, raced by the AI for the comparison
+  videos: cockpit and F6 cameras, steering, the driver's posture, the pedals and the driver's feet (with Custom
+  Shaders Patch). CSP loads the car physics script, the tyres change with the rain, a new tyre's red line wears off,
+  and the setup's ballast shows its blocks and adds their weight.
+- BeamNG.drive 0.40: the rentals drive at all three tracks, with the game's driver in the seat, the pedals moving, the
+  onboard cameras, the previews in the vehicle selector and the ballast part.
 - Not yet seen in game: the 36 fleet liveries, the onboard sound in both games, the clutch heat, the AI's fuel plan
   with `fuel_cons.ini`.
 

@@ -1,4 +1,4 @@
-"""The comparison video, put together from the games' recordings -> build/video/<name>/<name>.mp4.
+"""The comparison video, put together from the games' recordings -> build/video/<name>/<title>.mp4.
 
     python tools/video_compose.py <name> [--preview] [--only N]
 
@@ -23,7 +23,10 @@ same, at 60 fps, with AAC sound; each side's pixels are its recording's own, sca
 (build/video/assets/, tools/video_assets.py) are made HLG here, at HDR reference white (75 % HLG, 203 nits: ITU-R
 BT.2408), not the peak.
 
---preview  a quick look: a third of the size (1720 x 720), into build/video/<name>/<name>_preview.mp4
+The video is named by the storyboard's title, the kart's and the track's versions in it ("Techspeed Kart 0.3.1 @
+Techspeed Farroupilha 0.1.0.mp4"), so the videos of different versions stand side by side.
+
+--preview  a quick look: a third of the size (1720 x 720), into build/video/<name>/<title>_preview.mp4
 --only N   only scene N (from 1), into build/video/<name>/scenes/; nothing joined
 
 Also written: build/video/<name>/<name>_frames.jpg, the middle of every scene, to look at, and cuts.json, the cuts
@@ -412,7 +415,7 @@ def main():
     with open(listing, "w", encoding="utf-8") as f:
         for p in parts:
             f.write("file '%s'\n" % p.replace("\\", "/"))
-    final = os.path.join(here, "%s%s.mp4" % (name, "_preview" if preview else ""))
+    final = os.path.join(here, "%s%s.mp4" % (board["video"].get("title", name), "_preview" if preview else ""))
     code, err = run([ff, "-hide_banner", "-y", "-f", "concat", "-safe", "0", "-i", listing, "-c:v", "copy",
                      "-bsf:v", HEVC_TAGS, "-tag:v", "hvc1", *HDR_TAGS, "-c:a", "aac", "-b:a", "320k", "-movflags", "+faststart", final])
     if code:

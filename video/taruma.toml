@@ -10,6 +10,7 @@
 # them), "<metres> m" (that far along the lap from the start line), or "centre" (the middle of the layout).
 
 [video]
+title = "Techspeed Kart 0.3.0 @ Techspeed Tarumã 0.3.0"   # the video's file name: the kart's and the track's versions in it
 track = "techspeed_taruma"
 layout = "rental_2s"
 kart = "techspeed_rental_13hp"

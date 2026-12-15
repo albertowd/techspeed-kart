@@ -29,6 +29,7 @@ class Baked:
     nrm: np.ndarray      # (n, 3)
     uv: np.ndarray       # (n, 2)  OpenGL convention
     tris: np.ndarray     # (m, 3) int
+    optional: bool = False   # exported hidden, for the game to show (kart_model.Part.optional)
 
 
 def reset():
@@ -142,6 +143,10 @@ def create_source(sc, tex_dir):
             # an alternative part (e.g. the other air cleaner): in the file to switch on, never exported
             obj.hide_render = obj.hide_viewport = True
             obj["alternative"] = True
+        if getattr(part, "optional", False):
+            # exported hidden for the game to show (the setup's ballast): out of the renders, collect(optional=True)
+            obj.hide_render = obj.hide_viewport = True
+            obj["optional"] = True
         for mod in m.modifiers:
             kind = mod[0]
             if kind == "subsurf":
@@ -275,7 +280,7 @@ def _large_parts(tri_verts, co, drop):
     return size[label[tri_verts[:, 0]]] >= drop
 
 
-def collect(lod=None):
+def collect(lod=None, optional=False):
     """Read nodes and baked meshes from the open source file.
 
     Returns (nodes, baked): nodes = {name: (parent_name, local 4x4 np)},
@@ -283,6 +288,7 @@ def collect(lod=None):
     lod = dict(ratio, min_tris, drop, loose, subsurf, bevel) bakes a lower-detail copy: objects whose largest size is
     under `drop` metres and loose pieces under `loose` are
     left out and the rest decimated (_evaluated_mesh). The source file is left as it was.
+    optional: the optional parts too (the setup's ballast, hidden from render), their Baked.optional set.
     """
     nodes, baked = {}, []
     for obj in bpy.data.objects:
@@ -293,14 +299,23 @@ def collect(lod=None):
     if "BODY" not in nodes:
         nodes["BODY"] = (None, np.eye(4))
     for obj in bpy.data.objects:
-        if obj.type != "MESH" or obj.hide_render or obj.name.startswith("preview_"):   # render()'s floor
-            continue
+        is_opt = bool(obj.get("optional"))
+        if obj.type != "MESH" or obj.name.startswith("preview_") or (obj.hide_render and not (optional and is_opt)):
+            continue                                                                    # (preview_: render()'s floor)
         if lod and max(obj.dimensions) < lod["drop"]:
             continue
         node = obj.parent.name if (obj.parent and obj.parent.type == "EMPTY") else "BODY"
         node_world = bpy.data.objects[node].matrix_world if node in bpy.data.objects else Matrix.Identity(4)
-        to_local = np.array(node_world.inverted() @ obj.matrix_world)
-        me = _evaluated_mesh(obj, lod)
+        world = obj.matrix_world
+        if is_opt and obj.parent:                   # hidden in the viewport, its matrix_world was never worked out
+            world = obj.parent.matrix_world @ obj.matrix_parent_inverse @ obj.matrix_basis
+        to_local = np.array(node_world.inverted() @ world)
+        was_hidden = obj.hide_viewport              # an optional part: hidden in the viewport, evaluated without its
+        obj.hide_viewport = False                   # modifiers; shown for the moment
+        try:
+            me = _evaluated_mesh(obj, lod)
+        finally:
+            obj.hide_viewport = was_hidden
         me.calc_loop_triangles()
         nt = len(me.loop_triangles)
         if nt == 0:
@@ -344,7 +359,7 @@ def collect(lod=None):
             data = corner[first]
             name = obj.name if len(np.unique(tmat)) == 1 else "%s_%d" % (obj.name, mi)
             baked.append(Baked(name, node, _mat_name(obj, mi), data[:, :3], data[:, 3:6], data[:, 6:8],
-                               inv.reshape(-1, 3).astype(np.int32)))
+                               inv.reshape(-1, 3).astype(np.int32), is_opt))
         bpy.data.meshes.remove(me)
     return nodes, baked
 

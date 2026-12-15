@@ -25,7 +25,8 @@ centrifugal clutch, a governed engine and a solid rear axle.
 
 - **Rental v2:** the steel tube protector all round, side pods, an engine cover, the fuel filler in the left pod and
   a ballast box beside it.
-- **Rental v1:** a flat protector band on rubber buffers, two small side pods and the engine in the open.
+- **Rental v1:** a flat protector band on rubber buffers, two small side pods, the engine in the open and two ballast
+  pins beside the seat.
 
 In BeamNG.drive the three rentals of each version share one chassis, so they weigh the same there: 140 kg (v2) and
 132 kg (v1) without the driver. The game seats you in the kart, 89 kg by default; set your weight in the pause menu's
@@ -60,6 +61,7 @@ The karts run in plain Assetto Corsa, but with [Custom Shaders Patch](https://ac
 - The engine sounding louder from the cockpit than from outside, and the pedals and the driver's feet moving.
 - Tyres that change with the rain, and a new tyre's red line that wears off over the first 2 km.
 - A nose and rear cover that crumple in crashes.
+- The ballast: its blocks and their weight.
 
 ## Driving them
 
@@ -87,9 +89,14 @@ yourself.
 
 - **Assetto Corsa** (the setup screen): the sprocket, the fuel, each tyre's pressure, the brake power (50 to 100%),
   each front wheel's camber (-2.0 to +1.0 degrees) and toe (about 1 degree either way), and the front's and the rear
-  axle's stiffness (half to one and a half times the kart's).
+  axle's stiffness (half to one and a half times the kart's), and the ballast (with Custom Shaders Patch).
 - **BeamNG.drive** (Vehicle Config, Tuning): the brake power, the front and rear tyre pressures, the sprocket and
-  the fuel at the start.
+  the fuel at the start; the ballast is a part (Vehicle Config, Parts, Ballast).
+- **Ballast**, 0 to 20 kg, as the rental tracks add it to even out the drivers' weights: painted steel blocks beside
+  the seat, white 1 kg, yellow 2, red 5 and black 10, the fewest that make the weight (19 kg is 10 + 5 + 2 + 2). On
+  the v2 they stand in the box by the left pod, the strap closed down on them and each one pinned to it; on the v1
+  they stack on two pins in the same place. In Assetto Corsa you see them on your own kart only, not in replays or
+  on other drivers' karts online.
 
 ## Known issues
 

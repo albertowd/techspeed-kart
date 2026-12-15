@@ -32,7 +32,7 @@ What's planned or still missing.
 ## Assetto Corsa AI
 
 - AI races: the karts now get off the grid (the script gives them throttle and limits their steering for the first
-  15 s) and back out when stuck. Check a full race: how many finish, and the pit exit.
+  15 s, but never below what the bend just ahead needs) and back out when stuck. Check a full race: how many finish, and the pit exit.
 - AC's AI goes for the pits when it starts a race with ~1 l of fuel, which is what AC loads for very short races
   (2 laps of Velopark); from ~10 laps it loads enough. Check a full 15-lap race: if the AI pits in the last laps
   (fuel near 1 l), give the AI's fuel plan a fixed reserve.

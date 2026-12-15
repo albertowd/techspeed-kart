@@ -1,5 +1,5 @@
 Title: techspeed-kart
-Version: 0.3.0
+Version: 0.3.1
 Tag line: The Techspeed rental karts from Velopark (v2 and v1, 9, 11 and 13 hp), for Assetto Corsa and BeamNG.drive.
 
 ----- paste everything below into the description -----
@@ -10,7 +10,7 @@ The Techspeed rental karts from Velopark, Brazil, for Assetto Corsa and BeamNG.d
 
 [SCREENSHOT: ../docs/screens/1-rental.jpg]
 
-[MEDIA=youtube]YOUTUBE_VIDEO_ID[/MEDIA]
+[MEDIA=youtube]hXWJ3NdoS2M[/MEDIA]
 
 [HEADING=2]Karts[/HEADING]
 
@@ -41,6 +41,7 @@ The Techspeed rental karts from Velopark, Brazil, for Assetto Corsa and BeamNG.d
 [*]Brakes on the rear axle only, and a tank that lasts two 25-minute heats.
 [*]The same four onboard cameras in both games: behind the left front tyre, ahead of the right front wheel, out in front of the nose and behind the left rear wheel.
 [*]A setup to make it your own: the sprocket, tyre pressures, brake power and fuel in both games; in Assetto Corsa also each front wheel's camber and toe, and the front's and the rear axle's stiffness.
+[*]Up to 20 kg of ballast, in painted steel blocks you can see beside the seat: white 1 kg, yellow 2, red 5 and black 10 (in Assetto Corsa with Custom Shaders Patch).
 [*]The rental fleets' real liveries, karts 1 to 36, with Techspeed's own lettering, every third one on worn tyres.
 [*]Assetto Corsa: lower-detail models for karts far away. Custom Shaders Patch is needed for the single gear and the clutch heat, the tyres changing with the rain, a new tyre's red line wearing off over the first 2 km, and the nose and rear cover crumpling in crashes.
 [*]BeamNG.drive: a soft-body kart with a rigid steel frame and plastic bodywork that shakes on its mounts, dents and comes off in crashes, and the game's own driver in the seat.

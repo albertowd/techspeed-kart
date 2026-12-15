@@ -4,6 +4,15 @@ What's new in each version. Downloads are on the [releases page](https://github.
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-15
+
+- Ballast in the setup, up to 20 kg, in steel blocks you can see beside the seat.
+- The ballast blocks are painted by weight: white 1 kg, yellow 2, red 5 and black 10.
+- On the v2 the blocks stand in a box by the left pod, each under its strap; on the v1 they stack on two pins.
+- Assetto Corsa: the ballast needs Custom Shaders Patch.
+- The steering rods are black, with steel ends, and the frame is a deeper black.
+- Assetto Corsa: AI karts steer enough right after the start, so they make a corner that comes just after the line.
+
 ## [0.3.0] - 2026-12-08
 
 - Techspeed's own lettering on the bodywork, the radiator, the steering wheel and the pedals.
@@ -82,7 +91,8 @@ What's new in each version. Downloads are on the [releases page](https://github.
 - 36 liveries per version, with worn tyres on every third kart.
 - Assetto Corsa: Custom Shaders Patch needed for the single gear and the clutch heat.
 
-[Unreleased]: https://github.com/albertowd/techspeed-kart/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/albertowd/techspeed-kart/compare/v0.3.1...HEAD
+[0.3.1]: https://github.com/albertowd/techspeed-kart/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/albertowd/techspeed-kart/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/albertowd/techspeed-kart/compare/v0.1.2...v0.2.0
 [0.1.2]: https://github.com/albertowd/techspeed-kart/compare/v0.1.1...v0.1.2
