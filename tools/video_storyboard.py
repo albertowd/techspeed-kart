@@ -1,6 +1,6 @@
 """A comparison video's storyboard (video/<name>.toml: one for each track), checked and laid on the track.
 
-    python tools/video_storyboard.py <name>          velopark, taruma, farroupilha: video/<name>.toml
+    python tools/video_storyboard.py <name>          velopark, taruma, farroupilha, guapore: video/<name>.toml
 
 Reads the layout's lap from its AI line (Assetto Corsa's ai/fast_lane.ai: the installed track's, AC_ROOT, else the
 track's own build next to this repository), finds the lap's corners on it, and puts each scene where it says. Writes:

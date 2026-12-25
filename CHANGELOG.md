@@ -4,6 +4,14 @@ What's new in each version. Downloads are on the [releases page](https://github.
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-25
+
+- Assetto Corsa: a Christmas gift, the Techspeed Rental v2 13hp Christmas, a kart with a Santa hat on the engine.
+- The hat swings in the corners and lies back in the wind as you drive, with Custom Shaders Patch.
+- Assetto Corsa: AI karts drive well at lower strengths too; below about 95% they could swerve off while braking for a hairpin.
+- Assetto Corsa: an AI kart that goes off the track drives back on by itself when it can, instead of standing there until it's retired.
+- Assetto Corsa: at the start, the AI karts on the outside no longer run along the edge of the grass.
+
 ## [0.3.1] - 2026-12-15
 
 - Ballast in the setup, up to 20 kg, in steel blocks you can see beside the seat.
@@ -91,7 +99,8 @@ What's new in each version. Downloads are on the [releases page](https://github.
 - 36 liveries per version, with worn tyres on every third kart.
 - Assetto Corsa: Custom Shaders Patch needed for the single gear and the clutch heat.
 
-[Unreleased]: https://github.com/albertowd/techspeed-kart/compare/v0.3.1...HEAD
+[Unreleased]: https://github.com/albertowd/techspeed-kart/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/albertowd/techspeed-kart/compare/v0.3.1...v0.4.0
 [0.3.1]: https://github.com/albertowd/techspeed-kart/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/albertowd/techspeed-kart/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/albertowd/techspeed-kart/compare/v0.1.2...v0.2.0

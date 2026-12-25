@@ -21,7 +21,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import blender_bridge as bb  # noqa: E402
 import kn5  # noqa: E402
-from cars import ACTIVE_CARS, CARS, built_skins, governed_torque  # noqa: E402
+from cars import AC_CARS, built_skins, governed_torque  # noqa: E402
 from textures import skins_dir  # noqa: E402
 import ac_driver  # noqa: E402
 import techspeed_brand  # noqa: E402
@@ -88,13 +88,22 @@ local STEER_LOCK, aiSteerIn = %(steer_lock).1f, 0
 -- the front wheels' lock (deg) and the wheelbase (m), for the most steering the front tyres can use at a speed
 local WHEEL_LOCK, WHEELBASE = %(wheel_lock).2f, %(wheelbase).3f
 local aiStuck, aiReverse, aiForward, aiStraight = 0, 0, 0, false
+-- s it has stood on its brake, nothing in its way; driving back onto the track from there; put in its box by AC
+local aiBraked, aiRejoin, parked = 0, false, false
+local lastX, lastZ = nil, nil
 local aiSteerOut, steerDeg = 0, false
+local AI_HANDS = 8                       -- locks a second the AI's steering turns at the most (below)
+-- the braking the AI counts on (ai.ini BRAKE_HINT): less of it, so it brakes earlier, the lower its strength (below)
+local BRAKE_HINT, BRAKE_HINT_LESS, BRAKE_HINT_MIN = %(brake_hint).2f, 0.6, 0.42
+local aiHint = BRAKE_HINT
 -- the AI's right foot (below): down or up, held at least FOOT_HOLD s, all the way down in FOOT_DOWN s, up in FOOT_UP s
-local FOOT_ON, FOOT_OFF, FOOT_HOLD, FOOT_DOWN, FOOT_UP = 0.5, 0.2, 0.3, 0.25, 0.15
+local FOOT_ON, FOOT_OFF, FOOT_HOLD, FOOT_DOWN, FOOT_UP, FOOT_FULL = 0.5, 0.2, 0.3, 0.5, 0.15, 0.97
+local FOOT_EASE = 0.4                    -- up, with no brake: a lift mid-corner, eased (below)
 local footGas, footOn, footHold = 0, false, 0
 -- the other karts looked at 10 times a second, not every physics step: after a race all 36 stopped at their pit
 -- boxes, each looking at the other 35 333 times a second, and AC ran at 99%% CPU
-local nearClock, queued, beside = 0, false, 0
+local nearClock, queued, beside, blocked = 0, false, 0, false
+local queuedFor, goAround, alongside, squeezeLogged = 0, false, 0, 0
 -- (isInPit: whether this CSP has it; a missing field on a car's state is an error)
 local hasInPit = pcall(function() return ac.getCar(0).isInPit end)
 local wasPitBound = false
@@ -133,8 +142,9 @@ local function kartNear(way)
   end
   return false
 end
--- another kart alongside this one (within 2.2 m ahead or behind) less than 2.2 m from it, centre to centre: 1 on
--- its left, -1 on its right, 0 none
+-- another kart alongside this one (within 2.2 m ahead or behind) 0.8 to 1.6 m to its side, about to touch, centre to centre: 1 on
+-- its left, -1 on its right, 0 none. (Without the 0.8 m a kart queued right behind counted as alongside: at Taruma
+-- the back of the outside column, 5 m off the AI line, was steered away from it, and the 4 karts never started.)
 local function kartBeside()
   local sim = ac.getSim()
   local me = ac.getCar(car and car.index or 0)
@@ -145,7 +155,7 @@ local function kartBeside()
       local dx, dz = c.position.x - me.position.x, c.position.z - me.position.z
       local along = dx * me.look.x + dz * me.look.z
       local left = dx * me.look.z - dz * me.look.x
-      if math.abs(along) < 2.2 and math.abs(left) < 2.2 then return left > 0 and 1 or -1 end
+      if math.abs(along) < 2.2 and math.abs(left) > 0.8 and math.abs(left) < 1.6 then return left > 0 and 1 or -1 end
     end
   end
   return 0
@@ -160,11 +170,83 @@ local function bendAhead(me, sim)
   local right = math.atan2(ux * vz - uz * vx, ux * vx + uz * vz)         -- how far the way turns over 6 m (rad)
   return math.max(-1, math.min(1, math.deg(math.atan(WHEELBASE * right / 6)) / WHEEL_LOCK))
 end
+-- off the grid, off the grass: at Taruma the road's edge comes in a metre over the first 100 m. The outside column went
+-- straight on, or a little away from the karts level with it, and ended with its wheels at the grass, one after another.
+-- On a straight with less than EDGE m to the edge (from the kart's side), here or where the road narrows in the next
+-- 24 m, edgeSide is the way back (1 left, -1 right, else 0) and edgeSteer the most it may steer the other way (a share
+-- of the lock): with the road, and back at 0.8 m/s at the most.
+local EDGE = 0.7
+local edgeSide, edgeSteer = 0, 0
+local function keepOffEdge(bendNow)
+  edgeSide = 0
+  local sim = ac.getSim()
+  local me = ac.getCar(car and car.index or 0)
+  if sim == nil or me == nil or sim.trackLengthM < 50 or not ac.hasTrackSpline() then return end
+  if me.speedKmh < 5 or math.abs(bendNow) * WHEEL_LOCK > 1 then return end
+  local function at(m) return (me.splinePosition + m / sim.trackLengthM) %% 1 end
+  local a, b = ac.trackProgressToWorldCoordinate(at(-3), true), ac.trackProgressToWorldCoordinate(at(3), true)
+  local ux, uz = b.x - a.x, b.z - a.z
+  local len = math.sqrt(ux * ux + uz * uz)
+  if len < 1 then return end
+  ux, uz = ux / len, uz / len
+  local off = (me.position.x - (a.x + b.x) / 2) * uz - (me.position.z - (a.z + b.z) / 2) * ux      -- left of the line (m)
+  local drift = me.velocity.x * uz - me.velocity.z * ux                                            -- going left (m/s)
+  local here = ac.getTrackAISplineSides(at(0))
+  local left, right = here.x, here.y
+  for m = 4, 24, 4 do
+    -- (only what the road narrows: where the line crosses it, the line's own distance to an edge shrinks too, and the
+    -- inside column, held off an edge that wasn't near, lifted)
+    local sides = ac.getTrackAISplineSides(at(m))
+    local less = math.max(0, here.x + here.y - sides.x - sides.y)
+    left = math.min(left, here.x - math.min(less, math.max(0, here.x - sides.x)))
+    right = math.min(right, here.y - math.min(less, math.max(0, here.y - sides.y)))
+  end
+  local lackLeft, lackRight = EDGE - (left - off - 0.7), EDGE - (right + off - 0.7)      -- how much too near each edge
+  local lack = math.max(lackLeft, lackRight)
+  if lack <= 0 then return end
+  edgeSide = lackRight > lackLeft and 1 or -1
+  local v = math.max(4, me.speedKmh / 3.6)
+  local perLock = math.rad(WHEEL_LOCK) / WHEELBASE * v * v
+  edgeSteer = bendNow * edgeSide - math.max(-0.1, math.min(0.1, 1.5 * (math.min(0.8, lack) - drift * edgeSide) / perLock))
+end
 local bend = 0
 local sinceGreen = 0
 local crashClock, crashCooldown = 0, 0
 local trace, steerHist, speedHist, traceAt = {}, {}, {}, 1
 local aiClutch = -1
+local aiBrake = 0                                           -- the AI's brake pedal as the script gives it (below)
+-- bunching (AI karts piling up in tight corners): the karts round this one and the nearest ahead in its way, looked at
+-- 10 times a second (kartsAround); what the AI asked against what the script gave it (its throttle as a foot, the
+-- brake held to 70%%, the steering limited); a "bunch" report when 2 or more karts are within 4 m of it, and a lap
+-- report of how often each of the script's changes was at work
+local around, aheadGap, aheadClosing = {}, -1, 0
+local gasAsked, brakeAsked, steerLim, steerClip = 0, 0, 0, false
+local bunchCooldown = 0
+local lapNo, lapT, lapMin, lapMinAt, clipT, capT, footT, bunchT = -1, 0, 999, 0, 0, 0, 0, 0
+
+-- the karts within 4 m of this one, centre to centre (each with how far ahead and to the left of it), and the nearest
+-- one ahead in its way (within 1.6 m either side, up to 15 m ahead): its gap (m, centre to centre) and how fast this
+-- kart closes on it (km/h). Karts in the pit lane aren't counted.
+local function kartsAround()
+  local sim = ac.getSim()
+  local me = ac.getCar(car and car.index or 0)
+  local list, gap, closing = {}, -1, 0
+  if sim == nil or me == nil then return list, gap, closing end
+  for i = 0, sim.carsCount - 1 do
+    local c = ac.getCar(i)
+    if c ~= nil and c.index ~= me.index and not c.isInPitlane then
+      local dx, dz = c.position.x - me.position.x, c.position.z - me.position.z
+      local along = dx * me.look.x + dz * me.look.z
+      local left = dx * me.look.z - dz * me.look.x
+      if dx * dx + dz * dz < 16 then list[#list + 1] = {c = c, along = along, left = left} end
+      if along > 0.3 and along < 15 and math.abs(left) < 1.6 and (gap < 0 or along < gap) then
+        gap = along
+        closing = 3.6 * ((me.velocity.x - c.velocity.x) * me.look.x + (me.velocity.z - c.velocity.z) * me.look.z)
+      end
+    end
+  end
+  return list, gap, closing
+end
 
 local function grip()
   if ruined then return 0.25 end
@@ -192,6 +274,7 @@ function script.update(dt)
   updateBallast()
   local isAI = carPh.inputMethod == ac.InputMethod.AI
   local steerAsked = carPh.steer or 0                -- the driver's (or AI's) steering, before the script touches it
+  gasAsked, brakeAsked, steerClip = carPh.gas or 0, carPh.brake or 0, false   -- the AI's pedals, likewise
   if math.abs(steerAsked) > 1.01 then steerDeg = true end                -- steering read as degrees, not -1..1
   tAmb = carPh.ambientTemperature or tAmb
   local sim = ac.getSim()
@@ -222,20 +305,52 @@ function script.update(dt)
   nearClock = nearClock - dt
   if isAI and nearClock <= 0 then
     nearClock = 0.1
-    queued = carPh.speedKmh < 2 and kartNear(1)
-    beside = sinceGreen < 15 and carPh.speedKmh < 30 and kartBeside() or 0
-    bend = sinceGreen < 15 and bendAhead(csAI, sim) or 0
+    -- (up to 5 km/h: looked at only below 2, a kart creeping at 2-4 km/h into the one ahead read as not queued)
+    queued = carPh.speedKmh < 5 and kartNear(1)
+    -- queued 5 s behind a kart that doesn't move either (at Taruma's 420 m kink one hit the barrier and stuck there,
+    -- and the one behind stood 26 s, its AI asking full lock to go round it): it goes round, with its own steering
+    -- and throttle, till it's rolling (8 km/h)
+    queuedFor = queued and queuedFor + 0.1 or 0
+    if queuedFor > 5 and not pitBound then goAround = true end
+    if goAround and carPh.speedKmh > 8 then goAround = false end
+    if goAround then queued = false end
+    blocked = carPh.speedKmh < 20 and not goAround and (queued or kartNear(1))
+    alongside = kartBeside()
+    beside = sinceGreen < 15 and carPh.speedKmh < 30 and alongside or 0
+    local bendNow = bendAhead(csAI, sim)
+    bend = sinceGreen < 15 and bendNow or 0
+    if sinceGreen < 20 and not (held or inPits or pitBound or parked) then keepOffEdge(bendNow) else edgeSide = 0 end
+    if not held then around, aheadGap, aheadClosing = kartsAround() end
+    -- retired, AC puts it in its pit box, on the brake: it stays there
+    local x, z = carPh.position.x, carPh.position.z
+    if lastX ~= nil and not held and (x - lastX) ^ 2 + (z - lastZ) ^ 2 > 100 then parked = true end
+    lastX, lastZ = x, z
   end
   local startAid = sinceGreen < 15 and not inPits
+  if csAI ~= nil and csAI.aiLevel >= 0 then
+    -- below 90%% strength the AI has less throttle (80%% of it from strength 80 down), comes slower to a corner and
+    -- brakes later, already turning: the rear brakes swung the kart round, and in Guapore's hairpins the 70 to 80%%
+    -- karts fought it with the steering, went off and were retired. They brake earlier, before they turn.
+    local hint = math.max(BRAKE_HINT_MIN, BRAKE_HINT - BRAKE_HINT_LESS * math.max(0, 1 - csAI.aiLevel))
+    if math.abs(hint - aiHint) > 0.005 then
+      aiHint = hint
+      ac.setAIBrakeHint(hint)
+    end
+  end
   if isAI and not held and not inPits then
     -- the AI steers hard for its line from a grid slot or after an off, and at a standstill the turned front tyres
     -- held the kart against the throttle (a driver turns less and rolls; the AI went to full lock on the grass and
-    -- stayed there). Below 10 km/h its steering is limited to 35%% of lock, the limit fading out by 20 km/h, all race
-    -- (not in the pit lane, where it needs the lock). (steer read as degrees when over 1)
+    -- stayed there). Below 1 km/h its steering is limited to 35%% of lock, the limit fading out by 3 km/h, all race
+    -- (not in the pit lane, where it needs the lock). (steer read as degrees when over 1) (Fading out from 10 to 20
+    -- km/h, a kart slowed behind another in Taruma's hairpin couldn't turn enough to make it, stopped and backed out
+    -- into the karts behind: 8 of them were retired on the 1st lap. From 2 to 8 km/h, the back of the pack crawled
+    -- round it at 3 km/h with 46%% of lock, the AI asking 90%%, till the leaders lapped them there and AC retired 10.
+    -- Stopped, the kart gets its throttle below instead.)
     local s = carPh.steer or 0
     aiSteerIn = s
     local unit = steerDeg and STEER_LOCK or 1
-    local k = math.min(1, math.max(0, (carPh.speedKmh - 10) / 10))
+    if edgeSide ~= 0 and s / unit * edgeSide > edgeSteer then s = edgeSteer * edgeSide * unit end
+    local k = goAround and 1 or math.min(1, math.max(0, (carPh.speedKmh - 1) / 2))
     local lim = unit * (0.35 + 0.65 * k)
     -- at speed, no more lock than the front tyres can use: the turn the kart's grip allows (1.4 g) plus the tyres'
     -- slip (their peak at 7.5 deg, and a little). Through Velopark's north turn at ~50 km/h the AI asked 90%% of lock
@@ -255,6 +370,7 @@ function script.update(dt)
       local own = s * bend > 0 and 1.5 * math.abs(bend) or 0
       lim = math.min(lim, unit * (0.12 + own + 0.88 * g))
     end
+    steerLim, steerClip = lim, math.abs(s) > lim
     if math.abs(s) > lim then s = s > 0 and lim or -lim end
     if startAid and carPh.speedKmh < 30 then
       -- and none towards a kart alongside: even at 12%% the 4th row's pair closed 5 m in 8 m and met. A little away
@@ -270,18 +386,43 @@ function script.update(dt)
     if carPh.speedKmh < 5 and (carPh.brake or 0) < 0.05 and not carPh.areControlsLocked then
       carPh.gas = math.max(carPh.gas or 0, 0.7)
     end
+    -- and below 20 km/h with no kart in its way (3.5 m ahead), off its brake and on 70%% throttle, straight on with
+    -- the steering above: at Taruma the back of the outside column, 5 m off the AI line, wanted full lock across the
+    -- inside column, so its AI stood on the brake (0.7, no throttle) for 10 s and more, and AC retired the 4 of them
+    if carPh.speedKmh < 20 and not blocked and not carPh.areControlsLocked then
+      carPh.brake, carPh.gas = 0, math.max(carPh.gas or 0, 0.7)
+    end
+  end
+  if isAI and not held and not inPits and not pitBound and aiReverse <= 0 and aiForward <= 0 and not startAid
+      and carPh.speedKmh < 5 and (carPh.brake or 0) < 0.05 and not blocked and not carPh.areControlsLocked then
+    -- and the same all race: slowed to a stop in a corner (Taruma's 290 m one, behind a lap-1 pile), the AI asked
+    -- full lock and 7%% throttle and stood at the apex for 25 s, the karts behind queued till AC retired 7 of them.
+    -- Below 5 km/h, off the brake, nothing in its way: at least 70%% throttle, and by 8 km/h its lock is back.
+    carPh.gas = math.max(carPh.gas or 0, 0.7)
   end
   if held then
     -- a (re)start: the start aids, the unsticking and the start report begin again (after a restart the timer ran
     -- on, the aids were off and the unsticking backed the AI karts off the grid)
     sinceGreen, aiStuck, aiReverse, aiForward, startLogged, startPos = 0, 0, 0, 0, false, nil
+    aiBraked, aiRejoin, parked = 0, false, false
   end
   if isAI then
     -- the AI's brakes: the rental brakes the rear axle only. Braking into Velopark's north hairpin while turning in,
     -- the kart's yaw swung side to side every 0.1 s and the AI's steering chased it off the track (a driver feels
     -- it; the AI can't). AI karts get 45%% of their braking on the front axle, and their pedal held to 70%%.
+    -- And the pedal as a foot, not a switch: into Taruma's hairpin the AI pumped it, 0.99 and 0 every 0.1-0.2 s, and
+    -- the kart's yaw jumped between 0.2 and 1.7 rad/s. The pedal goes down quickly (0.08 s) and comes up a little
+    -- slower (0.1 s): pumping becomes a steadier press. (Coming up in 0.3 s it dragged on for 1.5 s after the AI let
+    -- go, and with it the throttle stayed shut through the hairpin: the karts behind closed up and piled in.)
     ac.overrideSpecificValue(ac.CarPhysicsValueID.BrakeFrontBias, 0.45)
-    if not held and aiReverse <= 0 then carPh.brake = math.min(carPh.brake or 0, 0.7) end
+    if not held and aiReverse <= 0 then
+      local want = math.min(carPh.brake or 0, 0.7)
+      aiBrake = aiBrake + (want - aiBrake) * math.min(1, dt / (want > aiBrake and 0.08 or 0.1))
+      if want == 0 and aiBrake < 0.02 then aiBrake = 0 end
+      carPh.brake = aiBrake
+    else
+      aiBrake = 0
+    end
   end
   if isAI and not held then
     -- unsticking: tangled in a first-corner pile (wheels still on the throttle) or sat in neutral wanting reverse,
@@ -294,9 +435,10 @@ function script.update(dt)
     if aiReverse > 0 then
       aiReverse = aiReverse - dt
       ac.overrideSpecificValue(ac.CarPhysicsValueID.DrivetrainEngagedGear, 0)         -- 0 R, 1 N, 2 first
-      carPh.gas, carPh.brake, carPh.steer = 0.6, 0, 0
+      -- (no faster than 5 km/h back: at 60%% throttle all the way it reversed at 19 km/h into the karts behind)
+      carPh.gas, carPh.brake, carPh.steer = carPh.speedKmh < 5 and 0.6 or 0, 0, 0
       if aiReverse <= 0 then
-        aiForward = 1.5
+        aiForward = aiRejoin and 8 or 1.5
         ac.log(string.format('techspeed car %%d recover: reversed, gear %%d, %%.1f km/h, %%.0f rpm', car and car.index or -1,
           carPh.gear, carPh.speedKmh, carPh.rpm))
       end
@@ -304,6 +446,12 @@ function script.update(dt)
       aiForward = aiForward - dt
       ac.overrideSpecificValue(ac.CarPhysicsValueID.DrivetrainEngagedGear, 2)
       if aiStraight then carPh.gas, carPh.brake = math.max(carPh.gas or 0, 0.7), 0 end
+      if aiRejoin then
+        -- back onto the track, the AI steering: off its brake (it holds it), at 20 km/h at the most, not into a kart
+        carPh.gas, carPh.brake = (carPh.speedKmh < 20 and not blocked) and 0.7 or 0, 0
+        if carPh.speedKmh > 10 and csAI ~= nil and csAI.wheelsOutside == 0 then aiForward = 0 end
+      end
+      if aiForward <= 0 then aiRejoin = false end
     else
       -- stopped and off the brake (any throttle: stuck at full lock on the grass it gave little) or in neutral, and
       -- not queued behind a kart (in a 36-kart jam the back rows backed out every 6 s, waiting for the front)
@@ -313,44 +461,66 @@ function script.update(dt)
       else
         aiStuck = 0
       end
-      if aiStuck > 3 then
-        aiStuck = 0
-        local behind = kartNear(-1)
+      -- or stood on its brake with nothing in its way: off the track, the AI held it flat out till AC retired the kart
+      if not carPh.areControlsLocked and not pitBound and not parked and carPh.speedKmh < 2 and brakeAsked >= 0.1
+          and not queued then
+        aiBraked = aiBraked + dt
+      else
+        aiBraked = 0
+      end
+      if aiStuck > 3 or aiBraked > 4 then
+        aiRejoin = aiBraked > 4
+        aiStuck, aiBraked = 0, 0
+        -- and never straight on into a kart ahead: in Taruma's 290 m corner a kart 0.7 m behind another drove into it,
+        -- wheels straight and flat out, and held the jam. Boxed in both ways, it waits.
+        local behind, ahead = kartNear(-1), kartNear(1)
+        local how = 'backing out'
         if not behind then
           aiReverse, aiStraight = 2, false
-        else
-          aiForward, aiStraight = 2, true
+        elseif not ahead then
+          aiForward, aiStraight, how = 2, true, 'straight on'
           carPh.gas = math.max(carPh.gas or 0, 0.7)
+        else
+          how, aiRejoin = 'waiting, boxed in', false
         end
         local me = ac.getCar(car and car.index or 0)
         ac.log(string.format('techspeed car %%d recover: %%s at x %%.1f z %%.1f (gear %%d, %%.0f rpm, gas %%.2f, brake %%.2f)',
-          car and car.index or -1, not behind and 'backing out' or 'straight on', me and me.position.x or 0,
+          car and car.index or -1, how, me and me.position.x or 0,
           me and me.position.z or 0, carPh.gear, carPh.rpm, carPh.gas or 0, carPh.brake or 0))
       end
     end
-    -- and its steering turns no faster than 2.5 locks a second (a quick driver's hands): mid-corner it swung 0.07 to
-    -- 0.63 and back every 0.1 s, the kart hopping on the asphalt
+    -- and its steering turns no faster than AI_HANDS (a quick driver's hands): with no limit it swung 0.07 to 0.63 and
+    -- back every 0.1 s mid-corner, the kart hopping on the asphalt. Not too slow either: the AI steers by what the kart
+    -- does, and at 2.5 locks a second the wheel lagged behind it, so it asked for more, then for the other way, 0.1 s
+    -- apart, up to full lock: into Guapore's hairpins karts of 70 to 95%% strength went off. (Flicks a minute, 3 karts
+    -- each: 5.5 at 2.5 locks a second, 0.3 at 8, 10.3 with no limit. Evening it out over 0.1 s, more lag, was worse.)
     local unit = steerDeg and STEER_LOCK or 1
-    local step = 2.5 * dt
+    local step = AI_HANDS * dt
     aiSteerOut = math.max(aiSteerOut - step, math.min(aiSteerOut + step, (carPh.steer or 0) / unit))
     carPh.steer = aiSteerOut * unit
-    -- and its throttle as a kart racer's right foot: flat out or off, never feathered, moved at a foot's pace, and
-    -- off while it brakes. AC's AI held it part way through corners (a tenth of Taruma's lap between 5%% and 95%%)
-    -- and pressed it with the brake. Its throttle over FOOT_ON puts the foot down, under FOOT_OFF lifts it, either
-    -- kept at least FOOT_HOLD s (no flicking); rolling (over 15 km/h) and on the track only: off the grid, in the
-    -- pits and getting unstuck it has the AI's own.
+    -- and its throttle as a kart racer's right foot: moved at a foot's pace, and off while it brakes. AC's AI held it
+    -- part way through corners (a tenth of Taruma's lap between 5%% and 95%%) and pressed it with the brake. Its
+    -- throttle over FOOT_ON puts the foot down, under FOOT_OFF lifts it, either kept at least FOOT_HOLD s (no
+    -- flicking); rolling (over 15 km/h) and on the track only: off the grid, in the pits and getting unstuck it has
+    -- the AI's own. Down, the foot goes flat out only when the AI asks FOOT_FULL or more, and otherwise follows it:
+    -- flat out for any throttle over FOOT_ON, the karts alone into Taruma's first and last corners (the AI asking
+    -- 0.5-0.8) came in faster than its line and ran wide onto the grass. And all the way down in 0.5 s, not 0.25: out
+    -- of Taruma's turn 1 the throttle went from shut to flat out in 10 m, still turning, and 31 karts a lap put their
+    -- outside wheels on the grass there.
     if aiReverse <= 0 and aiForward <= 0 and not pitBound and not inPits and not carPh.areControlsLocked
         and carPh.speedKmh > 15 then
       local want = carPh.gas or 0
       footHold = footHold - dt
-      if (carPh.brake or 0) > 0.05 then
+      if brakeAsked > 0.05 then                                          -- the AI's own brake, not the pedal above
         footOn, footHold = false, 0
       elseif footHold <= 0 then
         if not footOn and want > FOOT_ON then footOn, footHold = true, FOOT_HOLD
         elseif footOn and want < FOOT_OFF then footOn, footHold = false, FOOT_HOLD end
       end
-      local target = footOn and 1 or 0
-      local pace = dt / (target > footGas and FOOT_DOWN or FOOT_UP)
+      local target = footOn and (want >= FOOT_FULL and 1 or want) or 0
+      -- (a lift with no brake comes up in FOOT_EASE s, not FOOT_UP: through Taruma's last curve, lifting from flat
+      -- out to nothing in 0.15 s tucked the karts in, their inside wheels on the grass, nearly spinning)
+      local pace = dt / (target > footGas and FOOT_DOWN or (brakeAsked > 0.05 and FOOT_UP or FOOT_EASE))
       footGas = footGas + math.max(-pace, math.min(pace, target - footGas))
       carPh.gas = footGas
     else
@@ -358,6 +528,43 @@ function script.update(dt)
     end
   elseif isAI then
     aiSteerOut = (carPh.steer or 0) / (steerDeg and STEER_LOCK or 1)
+  end
+  if isAI and not held and not inPits and not pitBound and carPh.speedKmh > 15 and alongside ~= 0 then
+    -- squeezed: its wheels on one side off the track with a kart alongside on the other, it lifts (30%% throttle at
+    -- most) and drops in behind it. Two abreast into Taruma's turn 1 on the 1st lap, the inside kart ran 80 m with
+    -- its inside wheels on the grass.
+    local w = carPh.wheels
+    local offL = not w[0].surfaceValidTrack or not w[2].surfaceValidTrack
+    local offR = not w[1].surfaceValidTrack or not w[3].surfaceValidTrack
+    if (offL and alongside == -1) or (offR and alongside == 1) then
+      carPh.gas = math.min(carPh.gas or 0, 0.3)
+      if sinceGreen - squeezeLogged > 5 then
+        squeezeLogged = sinceGreen
+        ac.log(string.format('techspeed car %%d squeezed: %%s wheels off the track, a kart alongside, %%.0f km/h, at '
+          .. 'spline %%.3f', car and car.index or -1, offL and 'left' or 'right', carPh.speedKmh, csAI and csAI.splinePosition or -1))
+      end
+    end
+  end
+  if isAI and not held and csAI ~= nil then
+    -- the lap report (AI): written as a lap is done, of the time on the track (not the pit lane): its slowest speed
+    -- and where, and the share of it with the steering held back, the brake capped, the throttle more than 0.3 from
+    -- what the AI asked, and in a bunch
+    if csAI.lapCount ~= lapNo then
+      if lapNo >= 0 and lapT > 5 then
+        ac.log(string.format('techspeed car %%d lap %%d: %%.1f s on track, slowest %%.0f km/h at spline %%.3f, steering '
+          .. 'held back %%.0f%%%%, brake capped %%.0f%%%%, throttle changed %%.0f%%%%, in a bunch %%.0f%%%%', car and car.index or -1,
+          lapNo + 1, lapT, lapMin, lapMinAt, 100 * clipT / lapT, 100 * capT / lapT, 100 * footT / lapT, 100 * bunchT / lapT))
+      end
+      lapNo, lapT, lapMin, lapMinAt, clipT, capT, footT, bunchT = csAI.lapCount, 0, 999, 0, 0, 0, 0, 0
+    end
+    if not inPits and not pitBound then
+      lapT = lapT + dt
+      if carPh.speedKmh < lapMin then lapMin, lapMinAt = carPh.speedKmh, csAI.splinePosition end
+      if steerClip then clipT = clipT + dt end
+      if brakeAsked > 0.7 then capT = capT + dt end
+      if math.abs((carPh.gas or 0) - gasAsked) > 0.3 then footT = footT + dt end
+      if #around >= 2 then bunchT = bunchT + dt end
+    end
   end
   if not isAI then
     carPh.gearUp, carPh.gearDown, carPh.requestedGearIndex = false, false, -1       -- no gear to select
@@ -424,7 +631,8 @@ function script.update(dt)
       end
     end
   end
-  -- crash, spin and swerve reports (AI): a hit (speed down over 12 km/h in 0.3 s), a spin (yaw over 1.6 rad/s) or a
+  -- crash, spin and swerve reports (AI): a hit (speed down over 12 km/h in 0.3 s), a spin (yaw over 1.6 rad/s and
+  -- sliding over 20 deg: a 40 km/h hairpin turns the kart near 1.6 rad/s with no slide at all) or a
   -- swerve (the AI's steering swinging by over 0.8 in 0.3 s) writes the last 3 s, sampled every 0.1 s
   if isAI and not held then
     crashClock = crashClock + dt
@@ -434,20 +642,57 @@ function script.update(dt)
       local me = ac.getCar(0)
       local gap = me and math.sqrt((me.position.x - p.x) ^ 2 + (me.position.z - p.z) ^ 2) or -1
       local cs = ac.getCar(car and car.index or 0)
-      trace[traceAt] = string.format('%%.0f km/h, steer asked %%.2f, gas %%.2f, brake %%.2f, yaw %%.2f rad/s, track %%.4f, '
-        .. 'x %%.1f z %%.1f, player %%.1f m away, pits %%s', carPh.speedKmh, steerAsked, carPh.gas or 0, carPh.brake or 0,
-        carPh.localAngularVelocity.y, cs and cs.splinePosition or -1, p.x, p.z, gap, tostring(cs and cs.isAIGoingToPits))
+      trace[traceAt] = string.format('%%.0f km/h, steer %%.2f of %%.2f asked (limit %%.2f), gas %%.2f of %%.2f, brake %%.2f of '
+        .. '%%.2f, yaw %%.2f rad/s, track %%.4f, x %%.1f z %%.1f, ahead %%.1f m closing %%.1f km/h, %%d within 4 m, player '
+        .. '%%.1f m away, pits %%s', carPh.speedKmh, carPh.steer or 0, steerAsked, steerLim, carPh.gas or 0, gasAsked,
+        carPh.brake or 0, brakeAsked, carPh.localAngularVelocity.y, cs and cs.splinePosition or -1, p.x, p.z, aheadGap,
+        aheadClosing, #around, gap, tostring(cs and cs.isAIGoingToPits))
       steerHist[traceAt] = steerAsked
       speedHist[traceAt] = carPh.speedKmh
       local back = (traceAt - 4) %% 30 + 1                                  -- 0.3 s ago
       local drop = (speedHist[back] or carPh.speedKmh) - carPh.speedKmh
       local swing = math.abs(steerAsked - (steerHist[back] or steerAsked))
       local yaw = math.abs(carPh.localAngularVelocity.y)
+      local slide = 0                                                    -- between its heading and its way (deg)
+      if cs ~= nil and carPh.speedKmh > 5 then
+        local vx, vz = cs.velocity.x, cs.velocity.z
+        local cosA = (vx * cs.look.x + vz * cs.look.z) / math.max(0.01, math.sqrt(vx * vx + vz * vz))
+        slide = math.deg(math.acos(math.max(-1, math.min(1, cosA))))
+      end
+      local spun = yaw > 1.6 and slide > 20
+      -- the bunch report (AI, 20 s after the green, on the track): 2 or more karts within 4 m of this one. The bunch's
+      -- lowest-numbered kart writes who is in it (each one's place from it, speed, pedals and steering wheel); every
+      -- kart in it writes its own last 2 s, a line every 0.2 s (with what it asked against what it got). At most
+      -- every 6 s for each kart, all its lines starting with the seconds since the green.
+      bunchCooldown = bunchCooldown - 0.1
+      if bunchCooldown <= 0 and #around >= 2 and sinceGreen > 20 and not pitBound and not (cs and cs.isInPitlane) then
+        bunchCooldown = 6
+        local id = car and car.index or -1
+        local first = true
+        for _, e in ipairs(around) do if e.c.index < id then first = false end end
+        ac.log(string.format('techspeed car %%d bunch at %%.1f s: %%d karts within 4 m, track %%.4f, x %%.1f z %%.1f, %%.0f km/h, '
+          .. 'ahead %%.1f m closing %%.1f km/h', id, sinceGreen, #around, cs and cs.splinePosition or -1, p.x, p.z,
+          carPh.speedKmh, aheadGap, aheadClosing))
+        if first then
+          for _, e in ipairs(around) do
+            local c = e.c
+            ac.log(string.format('techspeed car %%d bunch at %%.1f s:   car %%d %%+.1f m ahead %%+.1f m left, %%.0f km/h, '
+              .. 'gas %%.2f, brake %%.2f, wheel %%.0f, track %%.4f, wheels outside %%d', id, sinceGreen, c.index, e.along,
+              e.left, c.speedKmh, c.gas or 0, c.brake or 0, c.steer or 0, c.splinePosition, c.wheelsOutside or 0))
+          end
+        end
+        for k = 12, 30, 2 do
+          local line = trace[(traceAt + k - 1) %% 30 + 1]
+          if line then
+            ac.log(string.format('techspeed car %%d bunch at %%.1f s: %%+.1f s: %%s', id, sinceGreen, (k - 30) * 0.1, line))
+          end
+        end
+      end
       crashCooldown = crashCooldown - 0.1
-      if crashCooldown <= 0 and (drop > 12 or yaw > 1.6 or swing > 0.8) then
+      if crashCooldown <= 0 and (drop > 12 or spun or swing > 0.8) then
         crashCooldown = 8
         ac.log(string.format('techspeed car %%d %%s at x %%.1f z %%.1f, the last 3 s (oldest first):', car and car.index or -1,
-          drop > 12 and 'hit' or (yaw > 1.6 and 'spin' or 'swerve'), p.x, p.z))
+          drop > 12 and 'hit' or (spun and 'spin' or 'swerve'), p.x, p.z))
         for k = 1, 30 do
           local line = trace[(traceAt + k - 1) %% 30 + 1]
           if line then ac.log(string.format('techspeed car %%d   %%+.1f s: %%s', car and car.index or -1, (k - 30) * 0.1, line)) end
@@ -488,6 +733,9 @@ function script.update(dt)
   end
   carPh.controllerInputs[0] = temp
   carPh.controllerInputs[1] = grip()
+  if isAI then    -- what the AI asked, for tools/dev/ac_ai_levels.py
+    carPh.controllerInputs[3], carPh.controllerInputs[4], carPh.controllerInputs[5] = gasAsked, brakeAsked, steerAsked
+  end
   if __monitored then
     ac.debug('clutch temperature (C)', temp)
     ac.debug('clutch grip', grip())
@@ -655,6 +903,7 @@ COCKPIT_PARTS = ("PART_SEAT",)
 COCKPIT_SWITCH = 7
 FOOT_TIME = 0.25        # s for the pedals and feet to go from off to full at the most (pedals.lua)
 FOOT_EASE = 0.06        # s: the pedals and feet ease after the inputs, no corner in their travel (pedals.lua)
+AI_BRAKE_HINT = 0.65    # ai.ini PEDALS BRAKE_HINT, at full strength (the physics script lowers it with the strength)
 AI_GAS_GAIN = 1.0       # ai.ini PEDALS GASGAIN: the AI's throttle against its gap to the speed it wants
 
 
@@ -895,7 +1144,7 @@ def build_kn5(nodes, baked, y_cog, tex_dir, root_name, tyre_wear=None, far_tyres
         world["SUSP_" + key] = susp
     parents = {}
     for name, (parent, _local) in nodes.items():
-        if name.startswith("DIR_"):
+        if name.startswith(("DIR_", "HAT_")):          # (the Christmas hat's joints: each hangs on the one before)
             parents[name] = parent
     for key in ("LF", "RF"):
         tie_in, tie = "TIEROD_" + key, "TIEROD_%s_OUT" % key
@@ -1141,7 +1390,8 @@ def data_files(car_id, car, hp):
     # the setup's ballast: its weight at the middle of the most of it (two bars filling the v2's box, the v1's full stack)
     ballast_at = "vec3(%.4f, %.4f, %.4f)" % tuple(ac(hp["ballast"][BALLAST_MAX])) if hp.get("ballast") else "nil"
     brake0, brake1 = car.get("brake_clutch") or (2.0, 3.0)        # no interlock: a pedal never gets there
-    files["script.lua"] = CLUTCH_SCRIPT % dict(lock=lock, rpm0=car["clutch_engage"][0], rpm1=car["clutch_engage"][1],
+    files["script.lua"] = CLUTCH_SCRIPT % dict(brake_hint=AI_BRAKE_HINT, lock=lock,
+                                               rpm0=car["clutch_engage"][0], rpm1=car["clutch_engage"][1],
                                                brake0=brake0, brake1=brake1, mass_kg=car["mass"] + 3,   # + wheel spin
                                                cda=car["drag_area"], r_tyre=rr, steer_lock=car["steer_lock"],
                                                wheel_lock=car["steer_lock"] / car["steer_ratio"], wheelbase=wb,
@@ -1306,7 +1556,7 @@ def data_files(car_id, car, hp):
                            # brake, and at 0.95, then 0.8, a grid of AI karts piled into Monza's first corner
                            # GASGAIN: how hard the AI answers a gap to its target speed with the throttle; at 2.0 it
                            # flicked between none and full from frame to frame (the feet and the engine with it)
-                           ("PEDALS", [("GASGAIN", AI_GAS_GAIN), ("BRAKE_HINT", 0.65), ("TRAIL_HINT", 0.6)])])
+                           ("PEDALS", [("GASGAIN", AI_GAS_GAIN), ("BRAKE_HINT", AI_BRAKE_HINT), ("TRAIL_HINT", 0.6)])])
     files["lods.ini"] = ini([("LOD_%d" % i, [("FILE", car_id + suffix + ".kn5"), ("IN", lo), ("OUT", hi)])
                              for i, (suffix, lo, hi, _) in enumerate(AC_LODS)]
                             + [("COCKPIT_HR", [("DISTANCE_SWITCH", COCKPIT_SWITCH)])])
@@ -1618,6 +1868,98 @@ end
 """ % BALLAST_MAX)
 
 
+def csp_christmas_hat(out, nodes):
+    """extension/christmas_hat.lua: the hat on the engine's air box swings (kart_model._christmas_hat: HAT_1.. are its
+    joints, each hung on the one before) (CSP). Without CSP it stays drooped, as modelled."""
+    ext = os.path.join(out, "extension", "ext_config.ini")
+    n = open(ext, encoding="utf-8").read().count("[SCRIPT_")
+    with open(ext, "a", encoding="utf-8", newline="\r\n") as f:
+        f.write("\n[SCRIPT_%d]\n; the Christmas hat on the engine's air box swings\nSCRIPT = christmas_hat.lua\n" % n)
+    joints = sorted(name for name in nodes if name.startswith("HAT_"))
+    v = lambda a: "vec3(%.5f, %.5f, %.5f)" % tuple(a)                     # noqa: E731
+    rows = []
+    for name in joints:
+        rot = (C @ bb.node_world(nodes, name)[:3, :3] @ C.T).T            # rows: the joint's own axes, in the car's
+        inv = np.linalg.inv(rot)
+        rows.append("  { node = ac.findNodes('?%s'), x = %s, z = %s }," % (name, v(np.array([1.0, 0, 0]) @ inv),
+                                                                           v(np.array([0, 0, 1.0]) @ inv)))
+    open(os.path.join(out, "extension", "christmas_hat.lua"), "w", encoding="utf-8", newline="\n").write(
+        """-- The Christmas hat on the engine's air box: it swings as the kart brakes, corners and hits bumps, lies back in the
+-- wind and shakes with the engine.
+-- Each joint is a damped spring in two directions, forward/back and sideways, pushed by the kart's own acceleration
+-- (from its velocity, so it swings in replays too) and by the wind. The further up the hat, the softer; each joint is
+-- also dragged by the one below it, so the bobble whips. A joint is turned about the car's axes (x, z: those axes in
+-- the joint's own) from its resting matrix, kept from the first frame, as pedals.lua does.
+local joints = {
+%s
+}
+local SWING = { 0.26, 0.34, 0.44 }       -- how far each joint gives (rad for a push of 1 g)
+local RATE = { 2.3, 2.9, 3.7 }           -- how fast it swings (Hz)
+local DAMPING, WHIP, MOST = 0.17, 0.35, 0.95
+local FAR = 50                           -- m from the camera: not worth moving
+local lastV, up, clock = nil, 0, math.random() * 100
+local ax, ay, az = 0, 0, 0               -- the kart's acceleration (g): to its left, up, forward
+for i, j in ipairs(joints) do j.a, j.b, j.va, j.vb = 0, 0, 0, 0 end
+
+-- a push that gives less and less the harder it is
+local function soft(f) return f / (1 + math.abs(f) / 1.6) end
+
+function script.update(dt)
+  if dt <= 0 then return end
+  if car.distanceToCamera > FAR then lastV = nil return end
+  ac.boostFrameRate()
+  dt = math.min(dt, 0.05)
+  clock = clock + dt
+  local v, l, u = car.velocity, car.look, car.up
+  if lastV then
+    local dx, dy, dz = v.x - lastV.x, v.y - lastV.y, v.z - lastV.z
+    if dx * dx + dy * dy + dz * dz < 100 then                           -- (not when it's put somewhere else)
+      local k = (1 - math.exp(-dt * 40)) / (dt * 9.81)                  -- smoothed over 25 ms, in g
+      local keep = math.exp(-dt * 40)
+      -- the car's left: up x forward
+      local sx, sy, sz = u.y * l.z - u.z * l.y, u.z * l.x - u.x * l.z, u.x * l.y - u.y * l.x
+      ax = ax * keep + (dx * sx + dy * sy + dz * sz) * k
+      ay = ay * keep + (dx * u.x + dy * u.y + dz * u.z) * k
+      az = az * keep + (dx * l.x + dy * l.y + dz * l.z) * k
+    end
+  end
+  lastV = lastV or vec3()
+  lastV:set(v)
+  local speed = car.speedKmh / 3.6
+  local wind = math.min(1.1, (speed / 24) ^ 2)
+  local flutter = wind * (math.sin(clock * 23) + math.sin(clock * 37.3 + 1) + math.sin(clock * 61.7 + 2)) * 0.16
+  local shake = car.rpm > 300 and 0.10 * math.sin(clock * 78) * (0.4 + car.gas) or 0
+  -- pushed the other way to the kart's acceleration; a bump throws it down the way it droops (back and to the right)
+  local forward = soft(-az - 0.7 * ay) - wind + shake
+  local left = soft(-ax - 0.5 * ay) + flutter
+  local steps = math.ceil(dt / 0.005)
+  local h = dt / steps
+  for _ = 1, steps do
+    local pa, pb = 0, 0
+    for i, j in ipairs(joints) do
+      local w = RATE[i] * 2 * math.pi
+      -- a: about the car's x, positive forward; b: about its z, positive to the right
+      local da = w * w * (SWING[i] * forward - j.a) - 2 * DAMPING * w * j.va - WHIP * pa
+      local db = w * w * (-SWING[i] * left - j.b) - 2 * DAMPING * w * j.vb - WHIP * pb
+      j.va, j.vb = j.va + da * h, j.vb + db * h
+      j.a, j.b = j.a + j.va * h, j.b + j.vb * h
+      if math.abs(j.a) > MOST then j.a, j.va = j.a > 0 and MOST or -MOST, 0 end
+      if math.abs(j.b) > MOST then j.b, j.vb = j.b > 0 and MOST or -MOST, 0 end
+      pa, pb = da, db
+    end
+  end
+  for i, j in ipairs(joints) do
+    if #j.node > 0 then
+      local m = j.node:getTransformationRaw()
+      if not j.rest then j.rest = m:clone() end
+      m:set(mat4x4.rotation(j.a, j.x):mul(mat4x4.rotation(j.b, j.z)):mul(j.rest))
+    end
+  end
+  ac.debug('hat: push forward, left (g)', string.format('%%.2f, %%.2f', forward, left))
+end
+""" % "\n".join(rows))
+
+
 def shadow_png(path, w, h, blur):
     img = Image.new("L", (128, 128), 255)
     d = ImageDraw.Draw(img)
@@ -1657,10 +1999,11 @@ def sfx(car_id, car, out):
 
 
 def export(car_id, out_root):
-    car = CARS[car_id]
+    car = AC_CARS[car_id]
+    hat = car.get("christmas_hat", False)
     src = os.path.join(ROOT, "source", car["source"], car["source"] + ".blend")
     bb.open_source(src)
-    nodes, baked = bb.collect(optional=True)
+    nodes, baked = bb.collect(optional=True, hat=hat)
     hp = hardpoints(nodes, [b for b in baked if not b.optional])
     hp["ballast"] = ballast_points(nodes, baked)
     out = os.path.join(out_root, car_id)
@@ -1688,7 +2031,7 @@ def export(car_id, out_root):
     tris, lods = [sum(len(b.tris) for b in baked)], []
     for suffix, _, _, reduction in AC_LODS[1:]:
         near = suffix in TYRE_WEAR_LODS
-        _, lod_baked = bb.collect(reduction, optional=near)        # the ballast too, near (kept apart, by name)
+        _, lod_baked = bb.collect(reduction, optional=near, hat=hat)        # the ballast too, near (kept apart, by name)
         lod_baked = merge_baked([b for b in lod_baked if not b.optional]) + [b for b in lod_baked if b.optional]
         lod = build_kn5(nodes, lod_baked, y_cog, tex_dir, car_id + suffix,
                         tyre_wear=wear if near else None, far_tyres=bool(wear) and not near)
@@ -1722,6 +2065,8 @@ def export(car_id, out_root):
         csp_tyre_wear(out, [s for s in skins if os.path.exists(os.path.join(skins_src, s, "tyre.png"))])
     if hp["ballast"]:
         csp_ballast(out)
+    if "HAT_1" in nodes:
+        csp_christmas_hat(out, nodes)
     for skin in skins:
         sd = os.path.join(out, "skins", skin)
         os.makedirs(sd)
@@ -1736,9 +2081,9 @@ def export(car_id, out_root):
         json.dump(dict(skinname=skin.replace("_", " ").title(), drivername="", country="Brazil",
                        team="Techspeed", number=int(num), priority=1),
                   open(os.path.join(sd, "ui_skin.json"), "w", encoding="utf-8"), indent=2)
-        prev = os.path.join(skins_src, skin, "preview.jpg")
+        prev = os.path.join(skins_src, skin, "preview_hat.jpg" if hat else "preview.jpg")
         if os.path.exists(prev):
-            shutil.copy(prev, sd)
+            shutil.copy(prev, os.path.join(sd, "preview.jpg"))
         # the skin's icon in AC's selector: the front panel's number plate (it was cut from the side pods' print,
         # all black on the v1, which has none)
         livery = Image.open(os.path.join(skins_src, skin, "body_livery.png")).convert("RGB")
@@ -1773,7 +2118,7 @@ if __name__ == "__main__":
     out_root = os.path.join(ROOT, "build", "ac", "content", "cars")
     if not sys.argv[1:] and os.path.isdir(out_root):
         for old in os.listdir(out_root):          # drop cars no longer built (the parked racing kart)
-            if old not in ACTIVE_CARS:
+            if old not in AC_CARS:
                 shutil.rmtree(os.path.join(out_root, old))
-    for cid in (sys.argv[1:] or list(ACTIVE_CARS)):
+    for cid in (sys.argv[1:] or list(AC_CARS)):
         export(cid, out_root)

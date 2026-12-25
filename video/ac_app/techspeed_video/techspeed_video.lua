@@ -46,7 +46,6 @@ local lastSeq = 0
 local active = nil          -- the scene being played: {scene, t}
 local autopilot = -1
 local appsHidden = -1
-local quitting = false       -- asked to close AC (cmd.go 2)
 local clockTarget = nil     -- the hours asked for, while it is being set
 local zone = nil            -- seconds the track's clock is ahead of UTC (checked against the game, below)
 local zoneCheck = nil
@@ -237,12 +236,6 @@ function script.update(dt)
     startScene(cmd.scene)
   end
   if cmd.go == 1 and not started then started = ac.tryToStart(true) end
-  -- the run done: AC closes itself (go 2), as from its menu. Killed, it twice left its process stuck in the graphics
-  -- driver and the next game launched froze Windows.
-  if cmd.go == 2 and not quitting then
-    quitting = true
-    ac.shutdownAssettoCorsa()
-  end
   checkZone()
   logCompass()
   if active then playScene(dt, car) end

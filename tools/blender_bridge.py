@@ -280,7 +280,7 @@ def _large_parts(tri_verts, co, drop):
     return size[label[tri_verts[:, 0]]] >= drop
 
 
-def collect(lod=None, optional=False):
+def collect(lod=None, optional=False, hat=False):
     """Read nodes and baked meshes from the open source file.
 
     Returns (nodes, baked): nodes = {name: (parent_name, local 4x4 np)},
@@ -289,18 +289,24 @@ def collect(lod=None, optional=False):
     under `drop` metres and loose pieces under `loose` are
     left out and the rest decimated (_evaluated_mesh). The source file is left as it was.
     optional: the optional parts too (the setup's ballast, hidden from render), their Baked.optional set.
+    hat: the Christmas hat too (kart_model._christmas_hat), as an ordinary part; without it neither its meshes nor its
+    nodes are there.
     """
     nodes, baked = {}, []
     for obj in bpy.data.objects:
         if obj.type == "EMPTY":
+            if obj.name.startswith("HAT") and not hat:
+                continue
             par = obj.parent.name if obj.parent else None
             m = (obj.parent.matrix_world.inverted() @ obj.matrix_world) if obj.parent else obj.matrix_world
             nodes[obj.name] = (par, np.array(m))
     if "BODY" not in nodes:
         nodes["BODY"] = (None, np.eye(4))
     for obj in bpy.data.objects:
-        is_opt = bool(obj.get("optional"))
-        if obj.type != "MESH" or obj.name.startswith("preview_") or (obj.hide_render and not (optional and is_opt)):
+        is_opt, is_hat = bool(obj.get("optional")), obj.name.startswith("hat_")
+        if is_hat and not hat:
+            continue
+        if obj.type != "MESH" or obj.name.startswith("preview_") or (obj.hide_render and not (is_hat or optional and is_opt)):
             continue                                                                    # (preview_: render()'s floor)
         if lod and max(obj.dimensions) < lod["drop"]:
             continue
@@ -359,7 +365,7 @@ def collect(lod=None, optional=False):
             data = corner[first]
             name = obj.name if len(np.unique(tmat)) == 1 else "%s_%d" % (obj.name, mi)
             baked.append(Baked(name, node, _mat_name(obj, mi), data[:, :3], data[:, 3:6], data[:, 6:8],
-                               inv.reshape(-1, 3).astype(np.int32), is_opt))
+                               inv.reshape(-1, 3).astype(np.int32), is_opt and not is_hat))
         bpy.data.meshes.remove(me)
     return nodes, baked
 

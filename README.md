@@ -27,6 +27,10 @@ centrifugal clutch, a governed engine and a solid rear axle.
   a ballast box beside it.
 - **Rental v1:** a flat protector band on rubber buffers, two small side pods, the engine in the open and two ballast
   pins beside the seat.
+- **Rental v2 13hp Christmas** (Assetto Corsa only): the same v2 13hp with a small Santa hat on the engine, which swings as
+  you drive (with Custom Shaders Patch).
+
+![The Christmas kart at Tarumã](docs/christmas.gif)
 
 In BeamNG.drive the three rentals of each version share one chassis, so they weigh the same there: 140 kg (v2) and
 132 kg (v1) without the driver. The game seats you in the kart, 89 kg by default; set your weight in the pause menu's
@@ -42,7 +46,7 @@ number plates. Every third kart runs on worn tyres.
 
 Download the archives from the [releases page](https://github.com/albertowd/techspeed-kart/releases).
 
-- **Assetto Corsa:** extract `techspeed_kart_ac.7z` into your `assettocorsa` folder. It adds six cars,
+- **Assetto Corsa:** extract `techspeed_kart_ac.7z` into your `assettocorsa` folder. It adds seven cars,
   `techspeed_rental_*`, to `content/cars`. In the game they are listed as Techspeed Rental.
 - **BeamNG.drive** (0.40 or later): put `techspeed_kart_beamng.zip` as it is in BeamNG's `mods` folder
   (`%LOCALAPPDATA%\BeamNG\BeamNG.drive\current\mods`). Pick Techspeed Kart in the vehicle list; the six rentals are
@@ -62,6 +66,7 @@ The karts run in plain Assetto Corsa, but with [Custom Shaders Patch](https://ac
 - Tyres that change with the rain, and a new tyre's red line that wears off over the first 2 km.
 - A nose and rear cover that crumple in crashes.
 - The ballast: its blocks and their weight.
+- The Christmas kart's hat swinging; without CSP it stands still.
 
 ## Driving them
 

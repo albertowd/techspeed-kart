@@ -107,6 +107,10 @@ for _hp in ("9hp", "11hp", "13hp"):
     CARS["techspeed_rental_v1_" + _hp] = dict(_v2, variant="rental_v1", source="rental_v1",
                                                name="Techspeed Rental v1 " + _hp, mass=_v2["mass"] + V1_MASS_DELTA)
 
+# the 13hp again with a Christmas hat on the engine's air box, a kart of its own so that nobody has to have it (AC only)
+CHRISTMAS_CAR = "techspeed_rental_13hp_christmas"
+
+
 def governed_torque(car, step=50):
     """The engine's full-throttle torque as the exporters write it: the torque table with the governor's throttle
     closing linearly from governor[0] to governor[1] rpm (nothing past it). Cars without a governor get the table."""
@@ -138,6 +142,11 @@ def kmh_per_rpm(car, tyre_radius):
 # variants built and packed; the racing kart is parked for now (its definitions stay for later)
 BUILD_VARIANTS = ("rental", "rental_v1")
 ACTIVE_CARS = {cid: c for cid, c in CARS.items() if c["variant"] in BUILD_VARIANTS}
+
+
+# what the AC converter builds
+AC_CARS = dict(ACTIVE_CARS, **{CHRISTMAS_CAR: dict(CARS["techspeed_rental_13hp"], christmas_hat=True,
+                                                   name=CARS["techspeed_rental_13hp"]["name"] + " Christmas")})
 
 
 def release_build():

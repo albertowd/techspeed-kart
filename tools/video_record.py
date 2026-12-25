@@ -71,7 +71,7 @@ BNG_SETTINGS = os.path.join(BNG_USER, "settings", "settings.json")
 
 LOAD_TIMEOUT = 180          # s for the game to load and the app to answer
 BNG_LOAD_TIMEOUT = 300      # BeamNG: the level and the kart
-AC_CLOSE_TIMEOUT = 30      # s for AC to close itself after a run before it is killed
+AC_CLOSE_TIMEOUT = 30      # s for AC to close after a run before it is killed
 SETTLE = 2.0                # s BeamNG's kart stands on the grid, put there, before the first scene
 PATH_STEP = 0.05            # s between the points of the lap BeamNG follows
 # How BeamNG's kart drives AC's lap. "follow" (the video's): BeamNG's script AI chasing AC's points at their times,
@@ -163,6 +163,19 @@ def focus(exe, quiet=False):
     if not quiet:
         log("%s in front" % exe if ok else "couldn't bring %s to the front" % exe)
     return ok
+
+
+def close_window(exe):
+    """The game closed as by its window's X."""
+    import ctypes
+    from ctypes import wintypes
+    user32 = ctypes.windll.user32
+
+    def visit(hwnd, _):
+        if user32.IsWindowVisible(hwnd) and _exe_of(hwnd) == exe.lower():
+            user32.PostMessageW(hwnd, 0x0010, 0, 0)       # WM_CLOSE
+        return True
+    user32.EnumWindows(ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)(visit), 0)
 
 
 class FrontGuard:
@@ -683,9 +696,10 @@ def record_ac(board, run, obs):
             log("recorded", take["recording"])
     finally:
         if proc is not None and proc.poll() is None:
-            # closed by the app (ac.shutdownAssettoCorsa), as from AC's menu, and killed only if it doesn't: killed at the
-            # end of a take, the next take's AC twice hung loading, stuck in the graphics driver, and Windows froze
-            link.send(-1, go=2)
+            # closed by its window, and killed only if it doesn't: killed at the end of a take, the next take's AC twice
+            # hung loading, stuck in the graphics driver, and Windows froze. (By the app, ac.shutdownAssettoCorsa, it
+            # crashed on the way out, and CSP asks about that at a later start, which waits for the answer.)
+            close_window("acs.exe")
             try:
                 proc.wait(timeout=AC_CLOSE_TIMEOUT)
                 log("Assetto Corsa closed")

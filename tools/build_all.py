@@ -14,7 +14,7 @@ so a release never ships silent karts.
 4. BeamNG vehicle -> build/beamng/vehicles/techspeed_kart/
 5. archives -> build/dist/, with the same names in every version (BeamNG's rule for mod zips: only A-Z a-z 0-9 - _,
    no version, so an update replaces the old zip in the mods folder; the AC archive follows suit):
-     techspeed_kart_ac.7z       content/cars/<6 karts>      (extract into the assettocorsa folder)
+     techspeed_kart_ac.7z       content/cars/<7 karts>      (extract into the assettocorsa folder)
      techspeed_kart_beamng.zip  vehicles/techspeed_kart/... (drop into BeamNG's mods folder as is)
 Nothing is copied into the games; install the archives by hand.
 """

@@ -1,5 +1,5 @@
 Title: techspeed-kart
-Version: 0.3.1
+Version: 0.4.0
 Tag line: The Techspeed rental karts from Velopark (v2 and v1, 9, 11 and 13 hp), for Assetto Corsa and BeamNG.drive.
 
 ----- paste everything below into the description -----
@@ -43,9 +43,12 @@ The Techspeed rental karts from Velopark, Brazil, for Assetto Corsa and BeamNG.d
 [*]A setup to make it your own: the sprocket, tyre pressures, brake power and fuel in both games; in Assetto Corsa also each front wheel's camber and toe, and the front's and the rear axle's stiffness.
 [*]Up to 20 kg of ballast, in painted steel blocks you can see beside the seat: white 1 kg, yellow 2, red 5 and black 10 (in Assetto Corsa with Custom Shaders Patch).
 [*]The rental fleets' real liveries, karts 1 to 36, with Techspeed's own lettering, every third one on worn tyres.
+[*]Assetto Corsa: a Christmas gift, the Techspeed Rental v2 13hp Christmas, a kart of its own with a small Santa hat on the engine that swings as you drive (with Custom Shaders Patch).
 [*]Assetto Corsa: lower-detail models for karts far away. Custom Shaders Patch is needed for the single gear and the clutch heat, the tyres changing with the rain, a new tyre's red line wearing off over the first 2 km, and the nose and rear cover crumpling in crashes.
 [*]BeamNG.drive: a soft-body kart with a rigid steel frame and plastic bodywork that shakes on its mounts, dents and comes off in crashes, and the game's own driver in the seat.
 [/LIST]
+
+[SCREENSHOT: ../docs/christmas.gif]
 
 [SCREENSHOT: ../docs/screens/3-rental-rear.jpg]
 
@@ -55,7 +58,7 @@ The Techspeed rental karts from Velopark, Brazil, for Assetto Corsa and BeamNG.d
 
 [HEADING=2]Installing[/HEADING]
 
-[B]Assetto Corsa:[/B] extract the [B]techspeed_kart_ac.7z[/B] into the [B]assettocorsa[/B] folder; it adds the six [B]techspeed_rental_*[/B] cars to [B]content/cars[/B].
+[B]Assetto Corsa:[/B] extract the [B]techspeed_kart_ac.7z[/B] into the [B]assettocorsa[/B] folder; it adds the seven [B]techspeed_rental_*[/B] cars to [B]content/cars[/B].
 
 [B]BeamNG.drive:[/B] put the [B]techspeed_kart_beamng.zip[/B] in BeamNG's [B]mods[/B] folder, then pick Techspeed Kart in the vehicle list; the six rentals are its configurations.
 

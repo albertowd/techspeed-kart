@@ -10,7 +10,7 @@ For what the mod is and how to install it, see the [README](README.md).
 | `source/` | The karts' sources: `rental/` (v2) and `rental_v1/`, each a multi-piece `.blend` (with an `.fbx` copy) and its textures (with kart 1's livery), and `logos/` (the Velopark logo the liveries carry, and Techspeed's badge and T, `logo.png` and `icon.png`). Both games are built from these. See [Sources](#sources). |
 | `tools/` | Python scripts that make the sources, convert them to each game, paint the liveries and render the pictures. `tools/dev/` holds the checks and the photo-matching tools, `tools/fonts/` the Techspeed lettering's fonts (OFL). |
 | `references/` | Photos and videos of the real karts the model is made from, and the GoKart 0.5c mod archive (`GoKart_0.5c.7z`, whose sound banks the Assetto Corsa karts use; downloaded from [overtake.gg](https://www.overtake.gg/threads/gokart.138738/); replace it here when GoKart is updated there). |
-| `docs/` | The pictures in the README, which the overtake.gg page uses too, and `social_preview.jpg`, the repository's picture on GitHub (Settings, Social preview). |
+| `docs/` | The pictures in the README (and the Christmas kart's GIF, `christmas.gif`), which the overtake.gg page uses too, and `social_preview.jpg`, the repository's picture on GitHub (Settings, Social preview). |
 | `overtake/` | The overtake.gg description; its `Version:` line is the mod's version. `CHANGELOG.md`, in the root folder, lists what changed in each version. |
 | `video/` | The comparison videos: each track's storyboard (`<name>.toml`), and the camera players the recorder puts in each game (an Assetto Corsa app and a BeamNG.drive mod). See [The comparison video](#the-comparison-video). |
 | `.github/workflows/` | The release build, from a version tag on `main`. |
@@ -47,7 +47,8 @@ They also read files that are kept out of the repository:
 It makes, with the same names in every version (BeamNG's rule for mod zips: letters, digits, `-` and `_` only,
 no version, so an update replaces the old zip in the mods folder):
 
-- `build/dist/techspeed_kart_ac.7z`: the six Assetto Corsa rentals as `content/cars/<kart>`.
+- `build/dist/techspeed_kart_ac.7z`: the seven Assetto Corsa karts (the six rentals and the Christmas one) as
+  `content/cars/<kart>`.
 - `build/dist/techspeed_kart_beamng.zip`: one BeamNG.drive vehicle (`vehicles/techspeed_kart`) with the
   six rentals as configurations.
 
@@ -62,6 +63,7 @@ runs only for a release, which carries the full fleets (see [Making a release](#
 | Techspeed Rental v2 9hp | `techspeed_rental_9hp` | `rental_9hp` |
 | Techspeed Rental v2 11hp | `techspeed_rental_11hp` | `rental_11hp` |
 | Techspeed Rental v2 13hp | `techspeed_rental_13hp` | `rental_13hp` |
+| Techspeed Rental v2 13hp Christmas | `techspeed_rental_13hp_christmas` | (Assetto Corsa only) |
 | Techspeed Rental v1 9hp | `techspeed_rental_v1_9hp` | `rental_v1_9hp` |
 | Techspeed Rental v1 11hp | `techspeed_rental_v1_11hp` | `rental_v1_11hp` |
 | Techspeed Rental v1 13hp | `techspeed_rental_v1_13hp` | `rental_v1_13hp` |
@@ -75,14 +77,14 @@ there too but it isn't built for now (`cars.BUILD_VARIANTS`).
 
 ## The comparison video
 
-A video of about a minute for each track (Velopark, Tarumã and Farroupilha) compares the karts in Assetto Corsa and
-BeamNG.drive: the start, corners and the lap's end, by day and by night, then an orbit round the track as day turns
-to night (the spins wait for laps driven by hand). It is made in four steps:
+A video of about a minute for each track (Velopark, Tarumã, Farroupilha and Guaporé) compares the karts in Assetto
+Corsa and BeamNG.drive: the start, corners and the lap's end, by day and by night, then an orbit round the track as
+day turns to night (the spins wait for laps driven by hand). It is made in four steps:
 
-- `video/<name>.toml`, one for each track (`velopark`, `taruma`, `farroupilha`): the video's `title`, its file name,
-  with the kart's and the track's versions in it; the scenes in order (place on the lap, time of day, camera, side by
-  side or slider, which game is heard) and the cameras (the kart's onboard ones, orbits round the kart or the track,
-  flythroughs along the lap). `python tools/video_storyboard.py <name>` checks it against the layout's
+- `video/<name>.toml`, one for each track (`velopark`, `taruma`, `farroupilha`, `guapore`): the video's `title`, its
+  file name, with the kart's and the track's versions in it; the scenes in order (place on the lap, time of day,
+  camera, side by side or slider, which game is heard) and the cameras (the kart's onboard ones, orbits round the kart
+  or the track, flythroughs along the lap). `python tools/video_storyboard.py <name>` checks it against the layout's
   AI line, numbers the lap's corners, and writes `build/video/<name>/storyboard.png` (the map and the timeline, to
   look at after every change) and `build/video/<name>/storyboard.json` (what the games' camera players will read).
 - `python tools/video_assets.py`: the pictures laid over the footage, into `build/video/assets/`: the games' logos,
@@ -98,8 +100,8 @@ to night (the spins wait for laps driven by hand). It is made in four steps:
   Shaders Patch), its north from each layout's `data/lighting.ini` (the track editor writes it; without it CSP's
   sun is half way round), and its hours from UTC (`utc_offset` in `[video]`, or the longitude's nearest hour); BeamNG's level
   has the place from the editor, and the recorder gives it the day AC's run was on, so the moon is the same too.
-  Between takes, wait a couple of minutes before launching the next game. AC is closed from its app at the end of a run,
-  and killed only if it doesn't close. Windows froze three times (only the mouse still moving) when an AC killed at
+  Between takes, wait a couple of minutes before launching the next game. AC is closed by its window at the end of a
+  run, and killed only if it doesn't close. Windows froze three times (only the mouse still moving) when an AC killed at
   the end of a take was followed straight away by another launch. The recorder starts `tools/video_watch.py`, which
   logs the games, OBS, the audio engine and the graphics card every second to `build/video/watch/<date>.log`. It
   refuses to launch a game while one is stuck closing (exited but still listed): restart Windows then. To also keep
@@ -157,7 +159,8 @@ Every release follows these rules; don't tag until all three hold:
    Each line short and plain, within the linter's 140 columns: what the players see or feel, not how it was made.
 2. **Every picture is up to date.** Render them again from the release's sources and look at each one: they must
    show the karts as they ship. `python tools/render_docs.py` makes the screens, the livery grid and the social
-   preview in `docs/`; `python tools/techspeed_brand.py` the logos in `source/logos/`. Upload the new social preview
+   preview in `docs/`; `python tools/techspeed_brand.py` the logos in `source/logos/`. `docs/christmas.gif` is filmed
+   in Assetto Corsa (`python tools/dev/ac_gif.py`): again only if the Christmas kart changed. Upload the new social preview
    to GitHub (Settings, Social preview) and the screens to overtake.gg.
 3. **Every document is revised.** Read `README.md`, `CONTRIBUTING.md`, `TODO.md` and `overtake/OVERTAKE.md` through
    against the release and fix what is stale: features, figures, file names, install steps, known issues and what is
@@ -241,6 +244,25 @@ from the driver's bones (`driver3d.ini` hides the helmet and face from the cockp
 - AC's AI plans its fuel and pit stops from `data/fuel_cons.ini` (`KM_PER_LITER`), not from `car.ini`'s
   `CONSUMPTION`; `export_ac` works it out from the consumption. Without it the AI reckoned a tank lasted one lap,
   pitted on lap 1 and was marked retired. AC's `log.txt` shows the plan (`Max laps with max fuel`).
+- AC's AI below full strength has less throttle (90% of it at strength 85, 80% from 80 down) and brakes later, already
+  turning in. The physics script has it brake earlier the lower its strength (`BRAKE_HINT_LESS`), and turns its wheel
+  at 8 locks a second at the most (`AI_HANDS`): slower, the AI overcorrects and swerves; with no limit too.
+  `python tools/dev/ac_ai_levels.py <track> <layout>` races one kart for each strength, in a window, and prints their
+  laps, stops, time off the track and steering flicks. Run it after any change to the AI, the brakes, the steering or
+  the tyres. AC multiplies each kart's strength by the race's own.
+- Off the grid, where the road narrows, AC's AI drove the outside column straight on to the grass. For the first 20 s
+  the physics script keeps the karts `EDGE` m from the edge on the straights (`keepOffEdge`).
+- AC's AI keeps about 4 m between karts side by side and pulls out to pass some 13 m behind, too shy for a kart track.
+  Limiting its steering away from the other kart was tried and taken out: at the start it closed the gap to 2.5 m but
+  the last karts came through Tarumã's first corner 5 s later, and in the race it made no clear difference. AI
+  aggression 100 (the race's settings) clears the hairpin queues but not the 4 m. What does bring them together is CSP's
+  `physics.setAISplineAbsoluteOffset` and `setAICaution`, which apps, tracks and race modes have and a car's scripts
+  don't: `tools/dev/ac_racecraft.lua` races them wheel to wheel and has them bump draft (a trial, run with
+  `ac_ai_levels.py --tweak`).
+- The Christmas kart (`cars.CHRISTMAS_CAR`, in `AC_CARS`: AC only) is the v2 13hp with `christmas_hat`. The hat is in
+  both source models, hidden (`kart_model._christmas_hat`, nodes `HAT` to `HAT_3`), and only `bb.collect(hat=True)` reads
+  it. `extension/christmas_hat.lua` (`export_ac.csp_christmas_hat`) swings its joints as damped springs, pushed by the
+  kart's acceleration and the wind. Its pictures are the liveries' `preview_hat.jpg` (`render_previews.py`).
 - A new tyre's red line wears off: AC keeps a tyre's texture all session, so the model carries a hidden copy of each
   tyre per stage of wear (material `tyre_wear_N`, in LODs A and B; `export_ac.TYRE_WEAR_KM`, the last one the used
   tyre), and the car script `extension/tyres.lua` shows the next one as the kart covers the distance, and the new tyre
@@ -342,6 +364,8 @@ the physics from the SkipBarber's, with stand-in tyres (see TODO.md).
   tyre's texture, the tyre on the rim) and of the protector's supports and the valves, in `build/renders/`.
 - `tools/dev/lod_check.py <variant>`: the four AC LODs side by side with their triangle counts
   (`build/renders/<variant>_lods.jpg`); look at it after changing `AC_LODS` or a part's modifiers.
+- `tools/dev/ac_gif.py`: films AI karts in Assetto Corsa at its highest settings, with the camera in a Lua file
+  (`ac_gif_christmas.lua`, the Christmas kart's), and makes a GIF of the best moments.
 - `tools/dev/photo_reflections.py`: a photo with the paint filtered out, leaving only the reflections, which trace the
   bodywork's bends and creases (the livery's shapes mislead).
 - `tools/dev/photo_paint.py [variant]`: traces the v2's nose and front panel paint off the studio front photo onto the
@@ -356,7 +380,8 @@ the physics from the SkipBarber's, with stand-in tyres (see TODO.md).
 - Assetto Corsa: the rentals drive at Techspeed Velopark, Tarumã and Farroupilha, raced by the AI for the comparison
   videos: cockpit and F6 cameras, steering, the driver's posture, the pedals and the driver's feet (with Custom
   Shaders Patch). CSP loads the car physics script, the tyres change with the rain, a new tyre's red line wears off,
-  and the setup's ballast shows its blocks and adds their weight.
+  and the setup's ballast shows its blocks and adds their weight. The AI at strengths 60 to 98 and its starts were
+  checked with the v2 13hp at Tarumã, and the Christmas hat swings there.
 - BeamNG.drive 0.40: the rentals drive at all three tracks, with the game's driver in the seat, the pedals moving, the
   onboard cameras, the previews in the vehicle selector and the ballast part.
 - Not yet seen in game: the 36 fleet liveries, the onboard sound in both games, the clutch heat, the AI's fuel plan

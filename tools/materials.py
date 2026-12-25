@@ -73,6 +73,9 @@ MATERIALS = {
     "ballast_yellow":   dict(color=(0.93, 0.70, 0.04), metal=0.0, rough=0.45),
     "ballast_red":      dict(color=(0.70, 0.03, 0.03), metal=0.0, rough=0.45),
     "ballast_black":    dict(color=(0.03, 0.03, 0.03), metal=0.0, rough=0.45),
+    # the Christmas hat on the engine's air box (kart_model._christmas_hat): red felt, white fur
+    "hat_felt":         dict(color=(0.46, 0.010, 0.015), metal=0.0, rough=0.95),
+    "hat_fur":          dict(color=(0.78, 0.78, 0.76), metal=0.0, rough=1.0),
     "floor_alu":       dict(color=(0.74, 0.75, 0.77), metal=1.0, rough=0.38),   # plain bolted floor plate
     "floor_tread":      dict(color=(1, 1, 1), metal=0.4, rough=0.35, texture="tread_plate.png"),
     "radiator":         dict(color=(1, 1, 1), metal=0.6, rough=0.5, texture="radiator.png"),

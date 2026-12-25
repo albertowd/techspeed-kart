@@ -1163,6 +1163,63 @@ def _steering_linkage(sc, col_base, d):
         sc.add("tie_rod_out_" + key, "steel", _rod_end_eye((0, 0, 0)), "TIEROD_%s_OUT" % key)
 
 
+# The Christmas hat on the engine's air box: in the source as an optional part (Part.optional), hidden, and only on the
+# Christmas kart in the games (cars.AC_CARS, christmas_hat; blender_bridge.collect(hat=True)).
+# A brim of fur and a felt cone in four pieces, each on its own node hung on the one before (HAT, HAT_1 to HAT_3, the
+# bobble on the last), their ends round so the joints stay closed however they bend. At rest it droops back and out;
+# in AC a Custom Shaders Patch script swings the nodes (export_ac.csp_christmas_hat).
+HAT_R0, HAT_R1 = 0.049, 0.010                 # the cone's radius at the brim and at the bobble
+HAT_LENGTHS = (0.045, 0.042, 0.040, 0.038)    # its pieces
+HAT_DROOP = (16.0, 30.0, 34.0)                # how far each joint droops at rest (deg)
+HAT_DROOP_AXIS = (0.80, 0.60, 0.0)            # about this: back and out to the kart's right, clear of the driver
+
+
+def _hat_fur(profile, segs, seed, bump=0.0022, closed=False):
+    """A lathed piece of fur: the profile round z, its surface pushed in and out in soft tufts."""
+    m = ml.lathe(profile, segs, axis=(0, 0, 1), closed_ends=closed)
+    c = m.verts.mean(axis=0)
+    rng = np.random.default_rng(seed)
+    waves = rng.normal(size=(14, 3)) * 230.0
+    phase = rng.uniform(0, 2 * math.pi, 14)
+    tuft = np.sin(m.verts @ waves.T + phase).sum(axis=1) / 14 ** 0.5
+    d = m.verts - c
+    d /= np.maximum(np.linalg.norm(d, axis=1), 1e-6)[:, None]
+    m.verts = m.verts + d * (bump * np.clip(tuft, -1.5, 1.5))[:, None]
+    m.sharp_angle = 180
+    return m
+
+
+def _christmas_hat(sc, at):
+    """The hat, its brim's underside at `at`."""
+    total = sum(HAT_LENGTHS)
+    radius = lambda s: HAT_R0 + (HAT_R1 - HAT_R0) * s / total             # noqa: E731
+    sc.optional_new = True
+    sc.node("HAT", "BODY", ml.translate(at) @ ml.rot_axis(HAT_DROOP_AXIS, 5))
+    ring = [(0.046 + 0.0125 * math.cos(a), 0.012 + 0.0125 * math.sin(a)) for a in np.linspace(-math.pi, math.pi, 15)]
+    sc.add("hat_brim", "hat_fur", _hat_fur(ring, 40, 1), "HAT")
+    s, z0 = 0.0, 0.010                        # (the cone starts inside the brim)
+    for i, length in enumerate(HAT_LENGTHS):
+        node = "HAT" if i == 0 else "HAT_%d" % i
+        r0, r1 = radius(s), radius(s + length)
+        if i:
+            parent = "HAT" if i == 1 else "HAT_%d" % (i - 1)
+            up = (z0 if i == 1 else 0.0) + HAT_LENGTHS[i - 1]
+            sc.node(node, parent, ml.translate((0, 0, up)) @ ml.rot_axis(HAT_DROOP_AXIS, HAT_DROOP[i - 1]))
+        base = z0 if i == 0 else 0.0
+        # round ends at the joints, the lower piece's a hair smaller so it stays inside the next
+        start = [(0.0, base)] if i == 0 else [(r0 * math.sin(a), -r0 * math.cos(a)) for a in np.linspace(0, math.pi / 2, 6)[:-1]]
+        side = [(r0 + (r1 - r0) * f, base + length * f) for f in np.linspace(0, 1, 6)]
+        end = [(r1 * 0.97 * math.cos(a), base + length + r1 * 0.97 * math.sin(a)) for a in np.linspace(0, math.pi / 2, 5)[1:]]
+        cone = ml.lathe(start + side + end, 28, axis=(0, 0, 1), closed_ends=True)
+        cone.sharp_angle = 180
+        sc.add("hat_cone_%d" % i, "hat_felt", cone, node)
+        s += length
+    r = 0.019
+    ball = [(r * math.sin(a), HAT_LENGTHS[-1] + 0.012 - r * math.cos(a)) for a in np.linspace(0, math.pi, 13)]
+    sc.add("hat_bobble", "hat_fur", _hat_fur(ball, 24, 2, 0.0018, closed=True), "HAT_%d" % (len(HAT_LENGTHS) - 1))
+    sc.optional_new = False
+
+
 _STRETCH_PARTS = ("frame_rail", "frame_inner", "floor", "protector", "sidepod", "pod_top", "pod_caps", "pod_inner",
                   "nerf", "fuel_line", "brake_line", "frame_protector_strut")
 
@@ -4088,12 +4145,18 @@ def _engine_gx(sc, chassis, sprocket_x):
         grow = ml.translate(f_org) @ np.diag([F_SCALE, F_SCALE, F_SCALE, 1.0]) @ ml.translate(-f_org)
         for part in sc.parts[n_before:]:
             part.mesh = part.mesh.transformed(grow)
+    def christmas_hat():
+        # a small Christmas hat on the air box's lid, over its stud
+        y0, y1, bx0, bx1 = ey - 0.225 + 0.012, ey - 0.345 - 0.025, ex - 0.015, ex + 0.095
+        _christmas_hat(sc, ((bx0 + bx1) / 2, (y0 + y1) / 2, base_z + 0.365 + 0.030 + 0.011))
     # both air cleaners are built; the variant's choice is exported, the other stays in the source, hidden
     choice = sc.params.get("air_cleaner", "box")
     for kind, make in (("box", air_box), ("cone", air_cone)):
         sc.hide_new = kind != choice
         make()
     sc.hide_new = False
+    if choice == "box":
+        christmas_hat()
     # the header out of the port inboard, over the chain cover's top (~0.22 high there) just behind the clutch, down
     # and back inboard of the cover's wall and under the v2 engine cover's edge, under the rear cover's front edge
     # (0.22) and over the axle (it ran back by the carb and down through the chain and its guard)

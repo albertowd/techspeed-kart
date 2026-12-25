@@ -1434,7 +1434,7 @@ def export(out_root):
         tdir = os.path.join(ROOT, "source", variant, "textures")
         for skin in skins_for(variant):
             shutil.copytree(os.path.join(skins_dir(variant), skin), os.path.join(vdir, variant, "skins", skin),
-                            ignore=shutil.ignore_patterns("preview.jpg"))
+                            ignore=shutil.ignore_patterns("preview*.jpg"))
         for fn in os.listdir(tdir):
             if fn.endswith(".png"):
                 shutil.copy(os.path.join(tdir, fn), vdir)
