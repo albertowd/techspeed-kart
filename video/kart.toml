@@ -1,0 +1,276 @@
+# The kart's own video, filmed in Assetto Corsa: python tools/kart_video.py (see CONTRIBUTING.md, The kart's video).
+# The v2, the v1 and the Christmas kart with its hat, up close on the grid and racing, all in one race.
+
+[film]                                  # {version}: the changelog's newest
+title = "Techspeed Kart"
+file = "{title} {version}"
+opening = ["{title}", "The rental karts from Velopark"]
+closing = ["{title} {version}", "Rental v2, v1 and Christmas", "for Assetto Corsa and BeamNG.drive"]
+
+[karts]                                 # the names used below: "v2 7" is the v2 number 7
+v2 = "techspeed_rental_13hp"
+v1 = "techspeed_rental_v1_13hp"
+christmas = "techspeed_rental_13hp_christmas"
+
+[race]
+track = "techspeed_taruma"              # that track's repository, beside this one, has the script that films
+layout = "rental_2s"
+# in the grid's order, two to a row, the left one first: the v2 and the v1 at the front, the Christmas kart behind the v1,
+# its hat on the open side
+karts = ["v2 1", "v1 1", "v1 4", "christmas 25", "v2 2", "v1 7", "v2 5", "v2 10", "v1 13", "v2 36"]
+level = 100                             # the AI's strength and aggression, every kart's: with no aggression they queue up in
+aggression = 100                        # the hairpins at 6 to 20 km/h
+weather = "sol_02_few_clouds"
+utc_offset = -3
+dlss = 0.58                             # DLSS's quality (1 the best, 0.5): three models are more to draw than a track's one
+
+[times]                                 # hours, the track's own time
+day = 16.5
+late = 17.6
+night = 19.4                            # (at 19.1 the sun is still up, and low: too much for the graphics card)
+
+# --- Shots, in the film's order -------------------------------------------------------------------------------------
+# seconds    how long it is
+# time       one of the times above
+# when it is filmed, one of:
+#   standing true: on the grid, before the start
+#   lights   from so many seconds before the lights go out (negative: after)
+#   from     as the kart it is on comes to so many metres from the start line, on the lap `lap`. Tarumã's quick parts: 860 to
+#            50 (the start's straight), 50 to 130, 140 to 240, 430 to 480 and 670 to 750. They are slow at 300, 510 and 780
+# fov        the camera's angle of view, top to bottom (degrees): one, or from and to
+# eye, look  where the camera is and what it looks at: a point, or several it moves smoothly through, [x, y, z] in metres
+#   on       the kart it goes with: right of the kart, ahead of its middle, up from the ground
+#   at       or a place, "grid" (the middle of its front row) or metres from the start line: ahead along the road, right of its
+#            middle (inside = true: towards the corner's inside), up
+# settle     seconds the game runs before it, unseen
+
+[[shot]]
+name = "three"                           # the three together, from the front row's right, the hat on the near side
+seconds = 7
+time = "day"
+standing = true
+settle = 6
+fov = [30, 26]
+at = "grid"
+eye = [[5.2, 9.0, 1.7], [6.8, 7.6, 1.6]]
+look = [[-1.4, 0.9, 0.3], [-1.2, 0.7, 0.3]]
+
+[[shot]]
+name = "v2_front"
+seconds = 6
+time = "day"
+standing = true
+fov = 40
+on = "v2 1"
+eye = [[2.0, 1.9, 1.0], [1.2, 2.6, 0.75], [0.1, 2.9, 0.65]]
+look = [0, 0.1, 0.38]
+
+[[shot]]
+name = "v2_nose"
+seconds = 4
+time = "day"
+standing = true
+fov = 34
+on = "v2 1"
+eye = [[-0.75, 1.75, 0.75], [0.55, 1.75, 0.8]]
+look = [[-0.03, 0.75, 0.38], [0.05, 0.7, 0.42]]
+
+[[shot]]
+name = "v2_cockpit"
+seconds = 4
+time = "day"
+standing = true
+fov = 38
+on = "v2 1"
+eye = [[-1.15, 0.95, 1.2], [-0.75, 1.25, 1.15]]
+look = [0, 0.15, 0.45]
+
+[[shot]]
+name = "v2_engine"
+seconds = 4
+time = "day"
+standing = true
+fov = 36
+on = "v2 1"
+eye = [[1.7, -1.1, 0.85], [1.25, -1.65, 0.75]]
+look = [0.32, -0.3, 0.28]
+
+[[shot]]
+name = "v1_front"
+seconds = 6
+time = "day"
+standing = true
+fov = 40
+on = "v1 1"
+eye = [[-2.0, 1.9, 1.0], [-1.2, 2.6, 0.75], [-0.1, 2.9, 0.65]]
+look = [0, 0.1, 0.38]
+
+[[shot]]
+name = "v1_engine"
+seconds = 4
+time = "day"
+standing = true
+fov = 36
+on = "v1 1"
+eye = [[1.25, -1.65, 0.75], [1.7, -1.1, 0.85]]
+look = [0.32, -0.3, 0.28]
+
+[[shot]]
+name = "hat"
+seconds = 6
+time = "day"
+standing = true
+fov = [32, 26]
+on = "christmas 25"
+eye = [[1.5, -0.9, 0.85], [1.2, -1.2, 0.78]]
+look = [0.5, -0.36, 0.5]
+
+[[shot]]
+name = "fleet_grid"                      # between the two columns, from the back row to the front one
+seconds = 5
+time = "day"
+standing = true
+fov = 50
+at = "grid"
+eye = [[-15, 0, 1.6], [-9, 0, 1.25], [-2.5, 0, 1.15]]
+look = [[-6, 0, 0.6], [0, 0, 0.6], [6, 0, 0.6]]
+
+[[shot]]
+name = "start"
+seconds = 4.5
+time = "day"
+lights = 1.5
+fov = [30, 36]
+at = "grid"
+eye = [15, 3.4, 0.7]
+look = [-1, 0, 0.45]
+
+[[shot]]
+name = "three_racing"                    # just after the start, from ahead of the v1: the v2 beside it, the Christmas kart
+seconds = 5                              # behind and the others after them (later in the race they are too far apart)
+time = "day"
+lights = -4.4
+fov = 28
+on = "v1 1"
+eye = [[-0.6, 10.5, 1.8], [-1.4, 9.5, 1.6]]
+look = [-1.7, -3.0, 0.5]
+
+[[shot]]
+name = "fleet_corner"                    # down the short straight after the hairpin, on the first lap, still close together
+seconds = 6
+time = "day"
+lights = -25.2
+fov = [24, 30]
+at = 370
+eye = [[0, 5.5, 1.7], [0, 5.5, 1.5]]
+look = [[-38, 0, 0.5], [-22, 0, 0.5]]
+
+[[shot]]
+name = "v2_side"
+seconds = 5
+time = "day"
+lap = 2
+from = 870
+fov = 42
+on = "v2 1"
+eye = [[2.7, 1.4, 0.6], [2.7, -0.4, 0.65]]
+look = [0, 0.05, 0.42]
+
+[[shot]]
+name = "v2_wheel"                        # the front wheel steering, low beside the left pod
+seconds = 4
+time = "day"
+lap = 2
+from = 150
+fov = 48
+on = "v2 1"
+eye = [[-1.75, 0.15, 0.4], [-1.65, 0.4, 0.42]]
+look = [-0.5, 0.68, 0.22]
+
+[[shot]]
+name = "v2_rear"
+seconds = 5
+time = "day"
+lap = 1
+from = 870
+fov = 42
+on = "v2 1"
+eye = [[-1.1, -2.7, 0.6], [0.9, -2.7, 0.65]]
+look = [0, 0, 0.4]
+
+[[shot]]
+name = "v1_ahead"
+seconds = 5
+time = "day"
+lap = 1
+from = 655
+fov = 40
+on = "v1 1"
+eye = [[1.5, 3.2, 0.7], [-0.7, 3.3, 0.75]]
+look = [0, -0.2, 0.4]
+
+[[shot]]
+name = "v1_side"
+seconds = 4
+time = "day"
+lap = 2
+from = 425
+fov = 42
+on = "v1 1"
+eye = [[-2.7, -0.9, 0.6], [-2.7, 0.8, 0.6]]
+look = [0, 0.05, 0.42]
+
+[[shot]]
+name = "hat_behind"                      # the hat swings sideways in the corners: seen from behind and ahead
+seconds = 6
+time = "late"
+lap = 2
+from = 655
+fov = 40
+on = "christmas 25"
+eye = [[0.95, -1.45, 0.92], [0.7, -1.5, 0.86]]
+look = [0.45, -0.25, 0.52]
+
+[[shot]]
+name = "hat_ahead"
+seconds = 6
+time = "late"
+lap = 3
+from = 40
+fov = 40
+on = "christmas 25"
+eye = [[1.25, 0.6, 0.9], [1.0, 0.75, 0.88]]
+look = [0.4, -0.36, 0.52]
+
+[[shot]]
+name = "night_sensor"                    # the timing sensor's green light blinking
+seconds = 5
+time = "night"
+lap = 3
+from = 420
+fov = [34, 28]
+on = "christmas 25"
+eye = [[0.75, 1.75, 0.8], [0.35, 1.85, 0.75]]
+look = [0.06, 0.65, 0.45]
+
+[[shot]]
+name = "night_hat"
+seconds = 5
+time = "night"
+lap = 3
+from = 660
+fov = 38
+on = "christmas 25"
+eye = [[1.9, -1.0, 0.75], [1.9, -0.3, 0.75]]
+look = [0.3, -0.25, 0.42]
+
+[[shot]]
+name = "away"
+seconds = 9
+time = "night"
+lap = 3
+from = 860
+fov = [42, 48]
+on = "christmas 25"
+eye = [[0.9, -2.4, 0.9], [0.4, -4.0, 1.5], [0, -7.0, 2.6]]
+look = [[0.1, 0, 0.45], [0, 1.0, 0.4]]

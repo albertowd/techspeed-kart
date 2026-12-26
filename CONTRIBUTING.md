@@ -12,7 +12,7 @@ For what the mod is and how to install it, see the [README](README.md).
 | `references/` | Photos and videos of the real karts the model is made from, and the GoKart 0.5c mod archive (`GoKart_0.5c.7z`, whose sound banks the Assetto Corsa karts use; downloaded from [overtake.gg](https://www.overtake.gg/threads/gokart.138738/); replace it here when GoKart is updated there). |
 | `docs/` | The pictures in the README (and the Christmas kart's GIF, `christmas.gif`), which the overtake.gg page uses too, and `social_preview.jpg`, the repository's picture on GitHub (Settings, Social preview). |
 | `overtake/` | The overtake.gg description; its `Version:` line is the mod's version. `CHANGELOG.md`, in the root folder, lists what changed in each version. |
-| `video/` | The comparison videos: each track's storyboard (`<name>.toml`), and the camera players the recorder puts in each game (an Assetto Corsa app and a BeamNG.drive mod). See [The comparison video](#the-comparison-video). |
+| `video/` | The kart's video: its storyboard, `kart.toml`, and its camera app for the game, `ac_app/`. See [The kart's video](#the-karts-video). |
 | `.github/workflows/` | The release build, from a version tag on `main`. |
 
 The `.blend`, `.fbx`, `.kn5`, `.dds` and `.7z` files and the source textures are stored with Git LFS. Install
@@ -75,42 +75,40 @@ anti-roll bars that stand in for the chassis' and the rear axle's flex, in the f
 engine parts. Every setting starts at the kart's own value. The racing kart's definitions stay
 there too but it isn't built for now (`cars.BUILD_VARIANTS`).
 
-## The comparison video
+## The kart's video
 
-A video of about a minute for each track (Velopark, Tarumã, Farroupilha and Guaporé) compares the karts in Assetto
-Corsa and BeamNG.drive: the start, corners and the lap's end, by day and by night, then an orbit round the track as
-day turns to night (the spins wait for laps driven by hand). It is made in four steps:
+A video of about two minutes that shows the karts themselves, filmed in Assetto Corsa in 4K HDR at 60 frames per second: the
+v2, the v1 and the Christmas kart with its hat, up close on the grid and racing, all in one race. `python tools/kart_video.py`
+makes all of it, in four steps that also run on their own (`plan`, `record`, `compose`, `check`):
 
-- `video/<name>.toml`, one for each track (`velopark`, `taruma`, `farroupilha`, `guapore`): the video's `title`, its
-  file name, with the kart's and the track's versions in it; the scenes in order (place on the lap, time of day,
-  camera, side by side or slider, which game is heard) and the cameras (the kart's onboard ones, orbits round the kart
-  or the track, flythroughs along the lap). `python tools/video_storyboard.py <name>` checks it against the layout's
-  AI line, numbers the lap's corners, and writes `build/video/<name>/storyboard.png` (the map and the timeline, to
-  look at after every change) and `build/video/<name>/storyboard.json` (what the games' camera players will read).
-- `python tools/video_assets.py`: the pictures laid over the footage, into `build/video/assets/`: the games' logos,
-  taken from the games installed on this computer (Kunos' and BeamNG's trademarks: never committed), and the sound
-  on and off icons, drawn by the script.
-- `python tools/video_record.py <name> ac|beamng day|night`: one run of the scenes in one game, recorded with OBS
-  (its WebSocket server on; the recorder reads its password from OBS's settings), into `build/video/<name>/takes/`.
-  Record AC's runs first: BeamNG's kart follows AC's lap, on AC's pedals. The game is kept in front while OBS records
-  the screen; leave the computer alone for the two minutes or so of each run. BeamNG's own HDR wants a paper white of
-  80 nits (at its default 250, its daylight records far too bright); the recorder checks it. Steam's popups (a friend
-  starting a game) are recorded too: set Steam's friends to Do Not Disturb first.
-  The sky is the same in both: AC gets the track's place from its geotags (as Content Manager hands them to Custom
-  Shaders Patch), its north from each layout's `data/lighting.ini` (the track editor writes it; without it CSP's
-  sun is half way round), and its hours from UTC (`utc_offset` in `[video]`, or the longitude's nearest hour); BeamNG's level
-  has the place from the editor, and the recorder gives it the day AC's run was on, so the moon is the same too.
-  Between takes, wait a couple of minutes before launching the next game. AC is closed by its window at the end of a
-  run, and killed only if it doesn't close. Windows froze three times (only the mouse still moving) when an AC killed at
-  the end of a take was followed straight away by another launch. The recorder starts `tools/video_watch.py`, which
-  logs the games, OBS, the audio engine and the graphics card every second to `build/video/watch/<date>.log`. It
-  refuses to launch a game while one is stuck closing (exited but still listed): restart Windows then. To also keep
-  Windows' own trace of the minutes before a hang, run `tools/dev/hang_trace.ps1` in an administrator's PowerShell
-  before recording.
-- `python tools/video_compose.py <name>`: the video from the four takes, `build/video/<name>/<title>.mp4` (HEVC 10
-  bit, HDR HLG, as OBS records), named by the storyboard's `title` (set the kart's and the track's versions in it
-  first), and `<name>_frames.jpg`, the middle of every scene, to look at. `--preview` makes a third of the size,
-  quicker. It needs ffmpeg (on the PATH, in FFMPEG, or `pip install imageio-ffmpeg`).
+- `video/kart.toml` is the storyboard: the words over the film, the race (the track, the karts on its grid, the AI's level and
+  aggression) and the shots in order, each with when it is filmed and its camera's path, on a kart or beside the road. `plan`
+  checks it and draws it: `build/video/kart/shots.jpg`, the first and last picture of each shot on a kart (rendered from the
+  sources, with no driver), and `plan.png`, the ones beside the road on the lap. Look at them after every change;
+  `--only hat,away` draws just those.
+- `record` films the shots with OBS (about 6 minutes: leave the computer alone), and draws a sheet of each take,
+  `build/video/kart/takes/<take>.jpg`. `--only hat,away` films just those again, and `--trial` plays them without recording. Wait
+  two minutes after a game closes before starting it again.
+- Look at the sheets. `build/video/kart/edit.toml` says which take of each shot is used, and which part of it: change it and run
+  `compose` again.
+- `check` prints the film's length, loudness and any repeated frames, and draws a sheet of it, `film.jpg`.
+
+The version in the film is the changelog's newest: film it after installing that release, which has every livery (a local build
+has only number 1's). It needs the packages in `requirements-dev.txt`, Assetto Corsa with Custom Shaders Patch, OBS open with its
+WebSocket server on and a scene showing the whole 4K HDR screen, and the repository of the track it is filmed at beside this one
+(Tarumã's, or `TRACK_REPO`): the filming is that repository's `tools/race_video.py`. The camera app in the game is this
+repository's own, `video/ac_app/kart_video`: the tracks' one with the karts racing flat out instead of kept close together.
+
+The tracks have their own videos, each made in its repository by that same script, which in turn uses this repository's
+`tools/video_record.py` (OBS and the game's window), `tools/video_compose.py` (ffmpeg and the HDR words) and
+`tools/video_watch.py`: a change to these reaches all of them. The video watcher logs the games, OBS, the audio engine and the
+graphics card every second to `build/video/watch/<date>.log`. Windows froze three times (only the mouse still moving) when an
+Assetto Corsa killed at the end of a take was followed straight away by another launch, so nothing is recorded while a game is
+stuck closing (exited but still listed): restart Windows then. To also keep Windows' own trace of the minutes before a hang, run
+`tools/dev/hang_trace.ps1` in an administrator's PowerShell before recording.
+
+Until 0.4.2 this repository also made videos comparing the karts in Assetto Corsa and BeamNG.drive at each track. They are in the
+history up to commit `a3755a0`: `git show a3755a0:CONTRIBUTING.md` says how they were made.
 
 ## Linting and SonarQube
 

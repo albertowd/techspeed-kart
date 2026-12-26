@@ -10,7 +10,7 @@ The Techspeed rental karts from Velopark, Brazil, for Assetto Corsa and BeamNG.d
 
 [SCREENSHOT: ../docs/screens/1-rental.jpg]
 
-[MEDIA=youtube]hXWJ3NdoS2M[/MEDIA]
+[MEDIA=youtube]aNcx-Otz2PY[/MEDIA]
 
 [HEADING=2]Karts[/HEADING]
 

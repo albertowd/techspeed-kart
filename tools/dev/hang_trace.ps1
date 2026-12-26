@@ -1,4 +1,4 @@
-# Windows' own trace of the last minutes, saved when a game gets stuck while the comparison videos are recorded.
+# Windows' own trace of the last minutes, saved when a game gets stuck while the videos are recorded.
 #
 # Run it in a PowerShell opened as an administrator (Windows Performance Recorder needs one), before recording, and
 # leave it running:

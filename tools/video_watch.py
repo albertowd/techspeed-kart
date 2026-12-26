@@ -1,5 +1,5 @@
-"""Watches the computer while the comparison videos are recorded (tools/video_record.py starts it), to narrow down the
-freezes: three times on 2026-12-08 Windows froze (the mouse still moving, nothing else) while takes were recorded one
+"""Watches the computer while the videos are recorded (tools/kart_video.py and the tracks' race videos start it), to narrow
+down the freezes: three times on 2026-12-08 Windows froze (the mouse still moving, nothing else) while takes were recorded one
 after another. Each time an Assetto Corsa killed at the end of a take was followed by one that loaded very slowly (its
 sound bank 18 s, 114 s before DLSS) and then hung, its process gone but still listed (stuck in a driver), and soon after
 the desktop froze. Windows logged no crash and no driver reset.
@@ -18,7 +18,7 @@ watch/save_trace is made: tools/dev/hang_trace.ps1, if it runs (as an administra
 the last minutes (the graphics driver's, the audio's, every thread's waits) as watch/hang_<time>.etl, for Windows
 Performance Analyzer.
 
---parent: the video_record.py it watches for (another adds itself to watch/parents); it stops --linger seconds (180)
+--parent: the recorder it watches for (another adds itself to watch/parents); it stops --linger seconds (180)
 after the last has ended, so the pause between two takes and the next launch are watched too. One runs at a time
 (watch/watch.pid).
 """
