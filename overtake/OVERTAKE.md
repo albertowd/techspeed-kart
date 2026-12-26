@@ -4,7 +4,7 @@ Tag line: The Techspeed rental karts from Velopark (v2 and v1, 9, 11 and 13 hp),
 
 ----- paste everything below into the description -----
 
-[HEADING=1]techspeed-kart[/HEADING]
+[HEADING=1]Techspeed kart[/HEADING]
 
 The Techspeed rental karts from Velopark, Brazil, for Assetto Corsa and BeamNG.drive: the v2 with the steel tube protector and the earlier v1 with the rubber band, each with three Honda engines (9, 11 and 13 hp). Modelled from photos of the real karts and driving like them: one gear, a centrifugal clutch, a governed engine and a solid rear axle.
 
