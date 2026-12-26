@@ -1,3 +1,5 @@
+# text is stored and checked out with LF, whatever the computer's git settings
+* text=auto eol=lf
 # models and textures are binaries; keep them in Git LFS
 *.blend filter=lfs diff=lfs merge=lfs -text
 *.fbx filter=lfs diff=lfs merge=lfs -text
