@@ -4,6 +4,8 @@ What's new in each version. Downloads are on the [releases page](https://github.
 
 ## [Unreleased]
 
+## [0.4.2] - 2026-12-26
+
 - Assetto Corsa: the karts far from you keep their drivers; some showed an empty seat with a floating visor, with Custom Shaders Patch.
 - Assetto Corsa: karts in the distance keep the engine's air box and the wheel rims, so the Christmas hat no longer floats.
 - Assetto Corsa: the karts' shadows keep their whole shape in a big grid; many shrank to the bumpers' outline, with Custom Shaders Patch.
@@ -115,7 +117,8 @@ What's new in each version. Downloads are on the [releases page](https://github.
 - 36 liveries per version, with worn tyres on every third kart.
 - Assetto Corsa: Custom Shaders Patch needed for the single gear and the clutch heat.
 
-[Unreleased]: https://github.com/albertowd/techspeed-kart/compare/v0.4.1...HEAD
+[Unreleased]: https://github.com/albertowd/techspeed-kart/compare/v0.4.2...HEAD
+[0.4.2]: https://github.com/albertowd/techspeed-kart/compare/v0.4.1...v0.4.2
 [0.4.1]: https://github.com/albertowd/techspeed-kart/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/albertowd/techspeed-kart/compare/v0.3.1...v0.4.0
 [0.3.1]: https://github.com/albertowd/techspeed-kart/compare/v0.3.0...v0.3.1

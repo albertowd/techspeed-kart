@@ -293,8 +293,9 @@ than the rest) nor under a floor (flat, low-poly mouldings like the nose break a
 name for the v1's band and the tyres. The air box, the hat and the rims stay in every LOD (`export_ac.LOD_KEEP`): they
 make the kart's outline and its shadow. `pedals.lua` keeps the driver drawn up to 80 m from the camera, as CSP hides the
 drivers of distant cars and leaves their visors. CSP also draws only the nearest few karts whole (`[VISIBLE_CARS]` in its
-`graphics_adjustments.ini`): the others lose their small meshes in the picture and in the shadows, so the hat's ball and the
-parts that make the kart's shape have a triangle with no area that makes them count as large (`export_ac.WIDE_PARTS`). The LODs' meshes are merged per node and material, and the steering wheel's node is
+`graphics_adjustments.ini`): the others lose their small meshes in the picture and in the shadows, so the hat's ball
+and the parts that make the kart's shape have a triangle with no area that makes them count as large
+(`export_ac.WIDE_PARTS`). The LODs' meshes are merged per node and material, and the steering wheel's node is
 `STEER_LR`, as in Kunos' LODs. The LODs carry no textures: AC takes them from the main model. The main model has the
 cockpit nodes Kunos' cars have: `COCKPIT_HR` holds the seat (CSP treats it as the car's interior) and `COCKPIT_LR`
 LOD B's copy of it, drawn instead beyond `[COCKPIT_HR] DISTANCE_SWITCH` (7 m). Content Manager's car analysis
@@ -420,5 +421,4 @@ the physics from the SkipBarber's, with stand-in tyres (see TODO.md).
   real ~45-55 minutes.
 - In BeamNG.drive, the steering wheel's direction and the driver camera still need a look.
 - BeamNG.drive's seat occupant is a torso and head with no arms or legs. Its damage (parts denting and tearing off)
-  is not yet seen in game; the break forces (`PART_MOUNT_BREAK`, `PROTECTOR_BREAK`) are first guesses. The AC LODs
-  are not yet seen in game.
+  is not yet seen in game; the break forces (`PART_MOUNT_BREAK`, `PROTECTOR_BREAK`) are first guesses.

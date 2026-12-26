@@ -1,5 +1,5 @@
 Title: techspeed-kart
-Version: 0.4.1
+Version: 0.4.2
 Tag line: The Techspeed rental karts from Velopark (v2 and v1, 9, 11 and 13 hp), for Assetto Corsa and BeamNG.drive.
 
 ----- paste everything below into the description -----
