@@ -58,7 +58,6 @@ MATERIALS = {
                              rough_map="grip_carbon_rough.png", normal_map="grip_carbon_nrm.png",
                              ac_maps="grip_carbon_maps.png"),
     "grip_red":         dict(color=(0.65, 0.03, 0.03), metal=0.0, rough=0.8),
-    "pod_stripe":       dict(color=(1, 1, 1), metal=0.0, rough=0.25, texture="pod_stripe.png"),
     "pedal_plate":      dict(color=(1, 1, 1), metal=0.3, rough=0.5, texture="pedal_plate.png"),
     "logo_badge":       dict(color=(1, 1, 1), metal=0.0, rough=0.3, texture="logo_badge.png"),
     # engines
@@ -73,6 +72,10 @@ MATERIALS = {
     "ballast_yellow":   dict(color=(0.93, 0.70, 0.04), metal=0.0, rough=0.45),
     "ballast_red":      dict(color=(0.70, 0.03, 0.03), metal=0.0, rough=0.45),
     "ballast_black":    dict(color=(0.03, 0.03, 0.03), metal=0.0, rough=0.45),
+    # the timing sensor on the front panel (kart_model._timing_sensor): its box, and its light, unlit here
+    # (glow: its colour when lit; export_ac.csp_plastics and export_beamng.SENSOR_LUA blink it)
+    "sensor_case":      dict(color=(0.055, 0.055, 0.058), metal=0.0, rough=0.55),
+    "sensor_led":       dict(color=(0.02, 0.16, 0.04), metal=0.0, rough=0.25, glow=(0.05, 1.0, 0.15)),
     # the Christmas hat on the engine's air box (kart_model._christmas_hat): red felt, white fur
     "hat_felt":         dict(color=(0.46, 0.010, 0.015), metal=0.0, rough=0.95),
     "hat_fur":          dict(color=(0.78, 0.78, 0.76), metal=0.0, rough=1.0),

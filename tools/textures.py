@@ -3,15 +3,15 @@
 UV convention: OpenGL (v = 0 at the bottom of the image). The kn5 exporter
 flips v for DirectX.
 """
-import json
 import math
 import os
+import shutil
 
 import numpy as np
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 import techspeed_brand as brand
-from kart_model import ATLAS, TYRE_V_RIM, TYRE_V_SHOULDER, TYRE_V_SIDEWALL, TYRE_V_TREAD
+from kart_model import ATLAS, TAPE_SIZE, TYRE_V_RIM, TYRE_V_SHOULDER, TYRE_V_SIDEWALL, TYRE_V_TREAD
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 FONT_DIR = os.path.join(os.environ.get("WINDIR", "C:/Windows"), "Fonts")
@@ -71,7 +71,22 @@ class Panel:
         self.draw.rectangle([u0 * SIZE, (1 - v1) * SIZE, u1 * SIZE, (1 - v0) * SIZE], fill=color)
 
     def poly(self, pts, color):
-        self.draw.polygon([self.px(u, v) for u, v in pts], fill=color)
+        self.paint(pts, color)
+
+    def paint(self, pts, color):
+        """Fill the outline pts, its edges smooth (drawn four times as large); color: a colour, or an image of the
+        whole atlas to show through it."""
+        k = 4
+        q = np.array([self.px(u, v) for u, v in pts])
+        x0, y0 = np.maximum(np.floor(q.min(0)).astype(int) - 1, 0)
+        x1, y1 = np.minimum(np.ceil(q.max(0)).astype(int) + 2, self.img.size)
+        if x1 <= x0 or y1 <= y0:
+            return
+        mask = Image.new("L", (int(x1 - x0) * k, int(y1 - y0) * k), 0)
+        ImageDraw.Draw(mask).polygon([tuple(c) for c in ((q - (x0, y0) + 0.5) * k - 0.5).tolist()], fill=255)
+        box = (int(x0), int(y0), int(x1), int(y1))
+        fill = color.crop(box) if isinstance(color, Image.Image) else tuple(color)[:3] + (255,)
+        self.img.paste(fill, box, mask.resize((box[2] - box[0], box[3] - box[1]), Image.BOX))
 
     def band(self, curve_a, curve_b, color):
         """Fill between two curves given as lists of (u, v)."""
@@ -121,20 +136,49 @@ def _swoosh(n, u_start, u_end, v_lo, v_hi, bend, thick):
     return top + list(reversed(bot))
 
 
+def _fleet_liveries(sc, skins):
+    """Paint liveries of one rental fleet, {file: skin}: they differ only in the number, so everything else is painted
+    once, and each kart's number goes onto a copy of it (_number)."""
+    if not skins:
+        return
+    skin = dict(next(iter(skins.values())), numbers=[])
+    v1 = skin["style"] == "v1"
+    img = Image.new("RGBA", (SIZE, SIZE), BLACK + (255,))
+    _nose_fleet(img, sc, v1)
+    _panel_fleet(img, sc, skin, v1)
+    if v1:
+        _pods_fleet_v1(img, sc)
+        _rear(img, sc, skin)                      # the v1's own cover (onboard frames)
+    else:
+        _pods_fleet(img, sc)
+        _rear_fleet_v2(img, sc)
+    _tape(img, skin)
+    blank = img.copy()
+    for path, kart in skins.items():
+        img.paste(blank)                          # (the numbers' panels draw on this very image)
+        for write in skin["numbers"]:
+            write(kart["number"])
+        img.filter(ImageFilter.GaussianBlur(0.6)).convert("RGB").save(path)
+
+
+NUMBER_MARGIN = 0.07      # the yellow left round the widest number, a share of the card's shorter side
+
+
+def _number(P, skin, u, v, width, height, font, shear):
+    """The kart's number on a fleet's livery, centred at (u, v) on a card width x height metres, written by
+    _fleet_liveries. Every kart's is the same size: the largest at which every number of the fleet fits the card with
+    NUMBER_MARGIN round it. Nothing may be painted over it."""
+    f = _truetype(font, 400)
+    boxes = [f.getbbox(_written(n, skin["style"])) for n in range(1, FLEET_SIZE + 1)]
+    margin = 2 * NUMBER_MARGIN * min(width, height)
+    size = 400 * min((width - margin) / max(r - l + shear * (b - t) for l, t, r, b in boxes),
+                     (height - margin) / max(b - t for _, t, _, b in boxes))
+    skin["numbers"].append(lambda number: P.text(number, u, v, size, skin["num"], font=font, shear=shear))
+
+
 def livery(sc, skin, out_path):
-    style = skin.get("style")
-    if style:                                     # the rental fleets
-        img = Image.new("RGBA", (SIZE, SIZE), BLACK + (255,))
-        _nose_fleet(img, sc, style == "v1")
-        _panel_fleet(img, sc, skin, style == "v1")
-        if style == "v2":
-            _pods_fleet(img, sc, skin)
-            _rear_fleet_v2(img, sc, skin)
-        else:
-            _pods_fleet_v1(img, sc)
-            _rear(img, sc, skin)                  # the v1's own cover (onboard frames)
-        img = img.filter(ImageFilter.GaussianBlur(0.6))
-        img.convert("RGB").save(out_path)
+    if skin.get("style"):                         # the rental fleets
+        _fleet_liveries(sc, {out_path: skin})
         return
     img = Image.new("RGBA", (SIZE, SIZE), skin["base"] + (255,))
     base, main, acc = skin["base"], skin["main"], skin["accent"]
@@ -271,17 +315,18 @@ def _rear(img, sc, skin):
 
 # ---------------------------------------------------------------- rental fleet liveries
 # The rental fleets as photographed, numbered 1 to FLEET_SIZE: the same livery on every kart, only the number
-# changes. v2 (steel protector, front.jpg, front-panel-nose.jpg, side-right.jpg, sidepod-ballast-fuel.jpg,
-# rear.jpg, rear-3q.jpg): gloss black (the bluish sheen in the photos is the sky reflected) with red-to-orange
-# flames, a pale orange hook and gold pinstripes, lemon plates with a serif number, Velopark logos. v1 (rubber band, protector-v1-top.jpg,
+# changes. v2 (steel protector): the livery every Techspeed kart has now, at any track (the user's onboard video,
+# 2026-12-19; the nose and the front panel's stripes, the same as before, from the studio shots front.jpg and
+# front-panel-nose.jpg): gloss black (the bluish sheen in the photos is the sky reflected) with red bands, gold hooks,
+# TECHSPEED in white and one lemon card, on the front. v1 (rubber band, protector-v1-top.jpg,
 # protector-v1-side-3q.jpg): gloss black with red and gold, a condensed number.
 FLEET_SIZE = 36
 WORN_EVERY = 3            # every third kart (3, 6, 9...) runs worn tyres, in both games
 BLACK = (16, 16, 18)
 RED = (222, 34, 26)
 ORANGE = (246, 122, 30)
-PALE = (250, 184, 96)     # the pale orange inside the flames
 GOLD = (214, 164, 70)
+YELLOW = (244, 194, 64)    # the hooks on the v2's nose and front panel
 LEMON = (255, 236, 0)
 WHITE = (245, 245, 245)
 
@@ -291,12 +336,19 @@ def _font(name, fallback):
     return path if os.path.exists(path) else fallback
 
 
-SERIF_NUM = _font("COOPBL.TTF", NUM_FONT)          # the v2's plates: a fat serif figure
 NARROW_NUM = _font("ARIALNB.TTF", NUM_FONT)        # the v1's: tall and condensed
 
 
+PEN = _font("segoeprb.ttf", TEXT_FONT)              # handwriting, on the timing sensor's tape
+
+
+def _written(n, style):
+    """A kart's number as its livery has it: always two figures on the v2 (01), as in the video."""
+    return "%02d" % n if style == "v2" else str(n)
+
+
 def _fleet(style):
-    return {"%02d_techspeed" % n: dict(number=str(n), style=style, worn=n % WORN_EVERY == 0, plate=LEMON,
+    return {"%02d_techspeed" % n: dict(number=_written(n, style), style=style, worn=n % WORN_EVERY == 0, plate=LEMON,
                                        num=(12, 12, 12)) for n in range(1, FLEET_SIZE + 1)}
 
 
@@ -313,89 +365,101 @@ def _mix(a, b, t):
 def _grad_poly(P, pts, c0, c1, u0, u1):
     """Fill a polygon with a colour running from c0 at u0 to c1 at u1."""
     x0, x1 = P.px(u0, 0)[0], P.px(u1, 0)[0]
-    mask = Image.new("L", P.img.size, 0)
-    ImageDraw.Draw(mask).polygon([P.px(u, v) for u, v in pts], fill=255)
-    box = mask.getbbox()
-    if not box:
-        return
-    xs = np.arange(box[0], box[2])
-    t = np.clip((xs - x0) / ((x1 - x0) or 1), 0, 1)
-    row = np.array([_mix(c0, c1, k) for k in t], np.uint8)
-    grad = Image.fromarray(np.repeat(row[None], box[3] - box[1], 0), "RGB").convert("RGBA")
-    P.img.paste(grad, box[:2], mask.crop(box))
+    t = np.clip((np.arange(P.img.size[0]) - x0) / ((x1 - x0) or 1), 0, 1)
+    row = np.array([_mix(c0, c1, k) + (255,) for k in t], np.uint8)
+    P.paint(pts, Image.fromarray(np.repeat(row[None], P.img.size[1], 0), "RGBA"))
 
 
 def _curve(n, f):
     return [f(i / n) for i in range(n + 1)]
 
 
-VELOPARK_LOGO = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "source", "logos", "velopark.png")
+def _badge(P, u, v, r):
+    """The round red badge on the rear cover: a white ring, and a white Y with its dot."""
+    def ring(k):
+        return [(u + k * r * math.cos(a), v + k * r * math.sin(a)) for a in np.linspace(0, 2 * math.pi, 72, endpoint=False)]
+
+    P.poly(ring(1.0), WHITE)
+    P.poly(ring(0.86), (196, 30, 34))
+
+    def stroke(a, b, w):                          # a bar from a to b (shares of r), w thick
+        a, b = np.array(a, float), np.array(b, float)
+        n = np.array([a[1] - b[1], b[0] - a[0]]) / np.linalg.norm(b - a) * w / 2
+        P.poly([(u + x * r, v + y * r) for x, y in (a + n, b + n, b - n, a - n)], WHITE)
+
+    stroke((0.44, 0.60), (-0.10, -0.62), 0.27)    # the long arm down into the leg
+    stroke((-0.50, 0.44), (-0.12, -0.10), 0.25)   # the short one
+    P.poly([(u + (-0.02 + 0.15 * math.cos(a)) * r, v + (0.42 + 0.15 * math.sin(a)) * r)
+            for a in np.linspace(0, 2 * math.pi, 32, endpoint=False)], WHITE)
 
 
-def _velopark_px(img, cx, cy, h, aspect=1.0):
-    """The Velopark logo (source/logos/velopark.png: the orange V with chequered flags and the VELOPARK
-    badge, from the track's site) centred at pixel (cx, cy), h pixels tall (aspect: x pixels per y pixel)."""
-    logo = Image.open(VELOPARK_LOGO).convert("RGBA")
-    w = max(1, int(round(h * logo.size[0] / logo.size[1] * aspect)))
-    logo = logo.resize((w, max(1, int(round(h)))), Image.LANCZOS)
-    img.alpha_composite(logo, (int(cx - logo.size[0] / 2), int(cy - logo.size[1] / 2)))
+def _tape(img, skin):
+    """The strip of white tape round the timing sensor (kart_model._timing_sensor), the kart's number on it in pen."""
+    w, h = TAPE_SIZE
+    P = Panel(img, ATLAS["tape"], (-w / 2, w / 2), (0.0, h))
+    P.fill((214, 212, 200))
+    skin["numbers"].append(lambda number: P.text(number, 0.0, h * 0.50, 0.033, (28, 30, 44), font=PEN, shear=0))
 
 
-def _velopark(P, u, v, size, angle=0.0):
-    """The Velopark logo on a panel, size (m) tall; angle (deg) turns it anticlockwise as painted (-90: its top
-    towards +u)."""
-    su, sv = P.scale()
-    cx, cy = P.px(u, v)
-    if not angle:
-        _velopark_px(P.img, cx, cy, size * sv, su / sv)
-        return
-    logo = Image.open(VELOPARK_LOGO).convert("RGBA")
-    wm, hm = size * logo.size[0] / logo.size[1], size              # metres
-    a = math.radians(angle)
-    bw, bh = abs(wm * math.cos(a)) + abs(hm * math.sin(a)), abs(wm * math.sin(a)) + abs(hm * math.cos(a))
-    logo = logo.rotate(angle, resample=Image.BICUBIC, expand=True)
-    logo = logo.resize((max(1, int(round(bw * su))), max(1, int(round(bh * sv)))), Image.LANCZOS)
-    P.img.alpha_composite(logo, (int(cx - logo.size[0] / 2), int(cy - logo.size[1] / 2)))
-
-
-def _roundel(P, u, v, r, logo):
-    """A round sticker: red-orange, with the Velopark logo (or plain)."""
-    su, sv = P.scale()
-    cx, cy = P.px(u, v)
-    # drawn 4x over and scaled down, for a smooth edge (it stepped, the rear atlas being coarse along v)
-    w, h, ss = int(2 * r * su) + 4, int(2 * r * sv) + 4, 4
-    lay = Image.new("L", (w * ss, h * ss), 0)
-    ImageDraw.Draw(lay).ellipse([2 * ss, 2 * ss, (w - 2) * ss, (h - 2) * ss], fill=255)
-    lay = lay.resize((w, h), Image.LANCZOS)
-    P.img.paste(Image.new("RGBA", (w, h), (238, 78, 30, 255)), (int(cx - w / 2), int(cy - h / 2)), lay)
-    if logo:
-        _velopark(P, u, v, r * 1.6)
-
-
-def _plate(P, u0, v0, u1, v1, r, skin, font, scale=0.72, shear=0.10):
+def _plate(P, u0, v0, u1, v1, r, skin, font, shear=0.10):
     P.rounded(u0, v0, u1, v1, r, skin["plate"])
-    P.text(skin["number"], (u0 + u1) / 2, (v0 + v1) / 2, (v1 - v0) * scale, skin["num"], font=font, shear=shear)
+    _number(P, skin, (u0 + u1) / 2, (v0 + v1) / 2, abs(u1 - u0), abs(v1 - v0), font, shear)
 
 
-PAINT_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "source", "paint")
+CARD = (-0.138, 0.522, 0.138, 0.712)      # the v2's front card on the panel: u0, v0, u1, v1
+CARD_NUMBER = (-0.052, 0.134)              # the number's part of it (u): to one side, the timing sensor on the other
+CARD_STRIP = 0.021                         # the black strip with TECHSPEED along its top edge
 
 
-def _traced(P, sc, key):
-    """Lay a part's paint traced off the photos (tools/dev/photo_paint.py: source/paint/<variant>_<key>.png) over its
-    panel; False if there is none. Returns the traced image as well (to place the vector parts by)."""
-    meta = os.path.join(PAINT_DIR, sc.variant + ".json")
-    if not os.path.exists(meta):
-        return None
-    with open(meta, encoding="utf-8") as fh:
-        m = json.load(fh).get(key)
-    if not m:
-        return None
-    im = Image.open(os.path.join(PAINT_DIR, m["file"])).convert("RGB")
-    (u0, u1), (v0, v1) = m["u"], m["v"]
-    x0, y0 = P.px(u0, v1)
-    x1, y1 = P.px(u1, v0)
-    P.img.paste(im.resize((int(round(x1 - x0)), int(round(y1 - y0))), Image.LANCZOS), (int(round(x0)), int(round(y0))))
-    return im, m
+def _card(P, skin):
+    """The v2's number card (the user's onboard video, 2026-12-19): a wide yellow plate over the front panel's head, edged
+    in black, its lower corners cut, the number upright to the driver's left of it, a black strip with TECHSPEED along the
+    top between two red points. The timing sensor sits over its other lower corner (kart_model._timing_sensor)."""
+    u0, v0, u1, v1 = CARD
+
+    def plate(g, colour):                          # grown by g
+        corners = [(u0 - g, v1 + g, 0.014), (u1 + g, v1 + g, 0.014), (u1 - 0.004 + g, v0 - g, 0.024), (u0 + 0.004 - g, v0 - g, 0.024)]
+        pts = []
+        for i, (x, y, cut) in enumerate(corners):
+            c = np.array((x, y))
+            for q in (corners[i - 1], corners[(i + 1) % 4]):
+                d = np.array(q[:2]) - c
+                pts.append(c + d / np.linalg.norm(d) * cut)
+            p0, p1 = pts.pop(-2), pts.pop(-1)
+            pts += [(1 - k) ** 2 * p0 + 2 * k * (1 - k) * c + k * k * p1 for k in np.linspace(0, 1, 10)]
+        P.poly([tuple(q) for q in pts], colour)
+
+    plate(0.003, BLACK)
+    plate(0.0, skin["plate"])
+    a, b, foot = u0 + 0.030, u1 - 0.030, v1 - CARD_STRIP
+    P.poly([(a - 0.016, v1 + 0.003), (a, foot), (b, foot), (b + 0.016, v1 + 0.003)], BLACK)
+    for s, x in ((-1, a), (1, b)):                 # the red points at its ends
+        P.poly([(x + s * 0.011, v1 - 0.001), (x + s * 0.002, foot + 0.003), (x - s * 0.034, foot + 0.003)], RED)
+    P.text("TECHSPEED", 0.0, v1 - CARD_STRIP / 2, 0.012, WHITE, font=TS_FONT, shear=0, width_m=0.135)
+    n0, n1 = CARD_NUMBER
+    _number(P, skin, (n0 + n1) / 2, (v0 + foot) / 2, n1 - n0, foot - v0, TEXT_FONT, 0.0)
+
+
+def _photo_points(u0, v1, side=-1):
+    """Points of a part's paint traced off the photos (tools/dev/photo_paint.py, source/paint/: 1200 texels a metre from
+    the panel's upper left corner) -> its panel's (u, v); side 1: mirrored to the other half."""
+    return lambda pts: [(-side * (u0 + x / 1200), v1 - y / 1200) for x, y in pts]
+
+
+def _spline(pts, n=14):
+    """A smooth curve through the points (centripetal Catmull-Rom), n steps between each two."""
+    q = np.array(pts, float)
+    q = np.vstack([2 * q[0] - q[1], q, 2 * q[-1] - q[-2]])
+    out = []
+    for a, b, c, d in zip(q, q[1:], q[2:], q[3:]):
+        t1 = np.linalg.norm(b - a) ** 0.5
+        t2 = t1 + np.linalg.norm(c - b) ** 0.5
+        t3 = t2 + np.linalg.norm(d - c) ** 0.5
+        for t in np.linspace(t1, t2, n, endpoint=False):
+            ab, bc, cd = a + (b - a) * t / t1, b + (c - b) * (t - t1) / (t2 - t1), c + (d - c) * (t - t2) / (t3 - t2)
+            abc, bcd = ab + (bc - ab) * t / t2, bc + (cd - bc) * (t - t1) / (t3 - t1)
+            out.append(tuple(abc + (bcd - abc) * (t - t1) / (t2 - t1)))
+    return out + [tuple(pts[-1])]
 
 
 def _nose_fleet(img, sc, v1):
@@ -404,13 +468,7 @@ def _nose_fleet(img, sc, v1):
     rows = pn["rows"]
     r = lambda k: float(np.interp(k, range(len(rows)), rows))       # noqa: E731  (fractional profile row)
     P.fill(BLACK)                    # black (the blue in the photos is the light on the gloss, the user)
-    traced = None if v1 else _traced(P, sc, "nose")
     for s in (-1, 1):
-        if traced:
-            # the logo between the brake duct's notch and the wing end's round cut, low on the band (the photos; the
-            # user: it ran into the cut and sat too high)
-            _velopark(P, s * 0.477, r(8.0), 0.05)
-            continue
         if v1:
             # red over each fin's top and front, a black slash across it and two gold chevrons
             P.poly([(s * 0.21, r(2.6)), (s * 0.59, r(2.2)), (s * 0.59, r(8.6)), (s * 0.40, r(8.6)),
@@ -421,27 +479,19 @@ def _nose_fleet(img, sc, v1):
                 P.poly([(s * a, r(3.4)), (s * (a + 0.02), r(3.4)), (s * (a + 0.06), r(5.6)), (s * (a + 0.02), r(7.6)),
                         (s * a, r(7.6)), (s * (a + 0.04), r(5.6))], GOLD)
             continue
-        # v2 (the studio front and 3/4 shots, the paddock shot): on each wing's sloping top a red band, orange towards
-        # its inner end, from the wing's outer end along the slope and then sweeping down over the crease to a point on
-        # the front band near the end of TECHSPEED; a thin gold pinstripe along its upper edge, a black gap between; a
-        # yellow hook inside the band near its inner end, following its lower edge, outlined in black; the Velopark logo
-        # small, under the wing's outer top corner. (The band was a straight strip on the crease with a pale stripe.)
-        xb = lambda t: s * (0.555 - 0.31 * t)                     # noqa: E731  outer end (t 0) to the inner point (t 1)
-        up = lambda t: 3.25 + 1.2 * t + 4.3 * t ** 3                 # noqa: E731  the band's upper edge (row)
-        lo = lambda t: 6.5 + 0.5 * t + 1.95 * t ** 3                 # noqa: E731  its lower edge
-        band = (_curve(24, lambda t: (xb(t), r(up(t)))) + [(s * 0.238, r(8.9))] +
-                _curve(24, lambda t: (xb(1 - t), r(lo(1 - t)))))
-        _grad_poly(P, band, RED, (240, 92, 26), s * 0.555, s * 0.25)
-        P.band(_curve(20, lambda t: (xb(0.85 * t), r(up(0.85 * t) - 0.30))),
-               _curve(20, lambda t: (xb(0.85 * t), r(up(0.85 * t) - 0.17))), GOLD)
-        hk = lambda t: 0.50 + 0.36 * t                              # noqa: E731
-        wd = lambda t: 0.55 * math.sin(math.pi * t) ** 0.7           # noqa: E731
-        for grow, col in ((0.13, BLACK), (0.0, (244, 194, 64))):
-            hook = (_curve(16, lambda t: (xb(hk(t)), r(lo(hk(t)) - 0.28 + grow))) +
-                    _curve(16, lambda t: (xb(hk(1 - t)), r(lo(hk(1 - t)) - 0.28 - wd(1 - t) - grow))))
-            P.poly(hook, col)
-        # the logo between the brake duct's notch and the wing end's round cut (the user, 514401612: it ran into the cut)
-        _velopark(P, s * 0.477, r(7.55), 0.046)
+        # v2: on each wing a red band from its outer end along the top, sweeping down over the crease to a point near the
+        # end of TECHSPEED; along the band's lower edge, a black gap between, a gold pinstripe that swells into a hook
+        T = _photo_points(-0.59, pn["v"][1], s)
+        band = (_spline(T([(178, 119), (280, 117), (380, 119)])) + _spline(T([(380, 119), (408, 180), (438, 240), (478, 302)])) +
+                _spline(T([(478, 302), (437, 299), (399, 292)])) +
+                _spline(T([(399, 292), (392, 255), (370, 222), (330, 199), (262, 176), (205, 153), (178, 119)])))
+        _grad_poly(P, band, RED, (236, 72, 22), s * 0.44, s * 0.20)
+        hook = (_spline(T([(196, 160), (262, 187), (328, 210), (366, 234), (385, 262), (388, 289)])) +
+                T([(352, 289)]) + _spline(T([(352, 289), (334, 282), (318, 270)])) +
+                _spline(T([(318, 270), (344, 265), (355, 253), (349, 236), (322, 216), (262, 191), (196, 163)])))
+        P.poly(hook, YELLOW)
+        # TECHSPEED on the wing's outer end, between the brake duct's notch and the end's round cut
+        P.text("TECHSPEED", s * 0.469, r(7.9), 0.012, WHITE, font=TS_FONT, shear=0, width_m=0.072)
     # low on the face, just over the protector's top tube (the studio front and 3/4 shots; it sat in the face's upper half)
     P.text("TECHSPEED", 0.0, r(9) + (r(8) - r(9)) * 0.62, 0.055, WHITE, font=TS_FONT, shear=0, width_m=0.40)
 
@@ -476,31 +526,14 @@ def _panel_fleet(img, sc, skin, v1):
     ws = np.array(pp["width"])
     w = lambda v: float(np.interp(v, ws[:, 0], ws[:, 1]))          # noqa: E731  half width up the panel
     P.fill(BLACK)
-    traced = None if v1 else _traced(P, sc, "panel")
-    if traced:
-        # the plate drawn over the traced one, where the photo has it (the traced yellow's top block)
-        im, m = traced
-        a = np.asarray(im).astype(int)
-        yel = (np.abs(a - np.array([244, 194, 64])).sum(2) < 30)
-        H, W = yel.shape
-        rows = np.nonzero(yel[: H // 2].sum(1) > W * 0.3)[0]
-        cols = np.nonzero(yel[rows[0]: rows[-1] + 1].sum(0) > (rows[-1] - rows[0]) * 0.5)[0]
-        (mu0, mu1), (mv0, mv1) = m["u"], m["v"]
-        U = lambda x: mu0 + (mu1 - mu0) * x / (W - 1)                # noqa: E731
-        V = lambda y: mv1 - (mv1 - mv0) * y / (H - 1)                # noqa: E731
-        pu0, pu1, pv1, pv0 = U(cols[0]), U(cols[-1]), V(rows[0]), V(rows[-1])
-        P.rounded(pu0 - 0.003, pv0 - 0.003, pu1 + 0.003, pv1 + 0.003, 0.033, BLACK)
-        _plate(P, pu0, pv0, pu1, pv1, 0.03, skin, SERIF_NUM, 0.70, 0.06)
-        P.text("TECHSPEED", 0.0, (pv1 + total) / 2 + 0.002, 0.018, WHITE, font=TS_FONT, shear=0, width_m=0.16)
-        return
     if not v1:
-        _panel_v2(P, pp, w, total, skin)
+        _panel_v2(P, total, skin)
         return
     lo, hi = total * 0.61, total * 0.93
     # red down the right edge beside the plate, then flames from under the plate down across the waist
     # (it stops short of the top: the panel's sides and back take their colour from its top right corner)
     P.poly([(w(hi) * 0.80, total * 0.955), (w(hi) * 1.1, total * 0.955), (w(lo) * 1.1, lo - 0.02), (w(lo) * 0.80, lo)], RED)
-    end = total * (0.16 if v1 else 0.12)
+    end = total * 0.16
 
     def flame(c0, c1, half0, half1, t_bend=0.5):
         a = _curve(18, lambda t: (w(lo - (lo - end) * t) * (c0 + (c1 - c0) * t - half0 * (1 - t) - half1 * t),
@@ -510,172 +543,77 @@ def _panel_fleet(img, sc, skin, v1):
         return a + b[::-1]
 
     P.poly(flame(0.25, -0.30, 0.80, 0.10), RED)
-    P.poly(flame(0.45, 0.05, 0.28, 0.04), GOLD if v1 else PALE)
+    P.poly(flame(0.45, 0.05, 0.28, 0.04), GOLD)
     P.poly(flame(-0.08, -0.50, 0.06, 0.02), BLACK)
     P.poly(flame(-0.62, -0.85, 0.10, 0.02), RED)
-    if v1:
-        _plate(P, -w(hi) * 0.62, lo + 0.01, w(hi) * 0.62, hi, 0.02, skin, NARROW_NUM, 0.80, 0.0)
-    else:
-        _plate(P, -w(hi) * 0.80, lo, w(hi) * 0.72, hi, 0.035, skin, SERIF_NUM, 0.70, 0.06)
+    # (to one side: the timing sensor sits by its other edge, kart_model._timing_sensor)
+    _plate(P, 0.03 - w(hi) * 0.62, lo + 0.01, 0.03 + w(hi) * 0.62, hi, 0.02, skin, NARROW_NUM, 0.0)
     P.text("TECHSPEED", 0.0, (hi + total) / 2 + 0.003, 0.018, WHITE, font=TS_FONT, shear=0, width_m=0.16)
 
 
-def _panel_v2(P, pp, w, total, skin):
-    """The v2's front panel livery, traced off the studio front shot (514401612) in the panel's own coordinates (u across
-    from the viewer's left, v up the spine from the bill's tip): TECHSPEED over the yellow plate; under the plate a red
-    flame filling the neck's right half down to a point just below the stud, a pale orange J inside it curving down the
-    neck's middle and hooking right at the bottom, two thin red strokes on the black to its left; the bill plain black.
-    (It was a set of vertical flames running down the whole neck into the bill.)"""
-    ys = [84, 91, 108, 141, 184, 235, 295, 358, 422, 482, 583, 671]                 # the photo's rows (2x crop) ...
-    vs = [0.745, 0.731, 0.683, 0.617, 0.551, 0.484, 0.415, 0.345, 0.277, 0.213, 0.114, 0.029]   # ... and v there
-    sv = total / 0.745
-    V = lambda y: float(np.interp(y, ys, vs)) * sv                    # noqa: E731
-    U = lambda x: (x - 320) / 1393.0                                   # noqa: E731  (1393 px a metre, centre at 320)
-    T = lambda pts: [(U(x), V(y)) for x, y in pts]                     # noqa: E731
-    edge = lambda v, k=1.06: w(v) * k                                  # noqa: E731
-    v_pl = V(282)                                                      # the plate's bottom
-    # the red flame: from under the plate's left-middle round the panel's right edge down to its point
-    left = T([(318, 288), (296, 340), (272, 400), (256, 455), (259, 505), (284, 548), (330, 568), (392, 574)])   # (just left of the J)
-    right = [(edge(v), v) for v in np.linspace(V(574) + 0.01, total * 0.86, 14)]
-    P.poly(left + right + [(U(330), total * 0.86), (U(330), v_pl)], RED)
-    # thin red strokes on the black, left of the flame
-    for a, b, wd in (((292, 286), (205, 398), 0.0045), ((254, 286), (203, 350), 0.0035)):
-        (u0, v0), (u1, v1_) = T([a, b])
-        n = np.array([v1_ - v0, -(u1 - u0)])
-        n = n / np.linalg.norm(n) * wd
-        P.poly([(u0 - n[0], v0 - n[1]), (u0 + n[0], v0 + n[1]), (u1 + n[0] * 0.3, v1_ + n[1] * 0.3),
-                (u1 - n[0] * 0.3, v1_ - n[1] * 0.3)], RED)
-    # a black stroke through the red, from under the plate's right down to the flame's right edge
-    P.band(T([(400, 288), (382, 330), (360, 380)]), T([(414, 288), (394, 330), (366, 382)]), BLACK)
-    # the pale orange J
-    jc = [(342, 292), (318, 340), (294, 400), (278, 455), (281, 505), (302, 540), (338, 553), (372, 556)]
-    jw = [22, 21, 19, 17, 15, 13, 10, 3]
-    pts = T(jc)
-    out_, in_ = [], []
-    for k_, (q, wd) in enumerate(zip(pts, jw)):
-        a_ = pts[max(k_ - 1, 0)]
-        b_ = pts[min(k_ + 1, len(pts) - 1)]
-        t = np.array([b_[0] - a_[0], b_[1] - a_[1]])
-        n = np.array([-t[1], t[0]]) / np.linalg.norm(t) * wd / 1393.0
-        out_.append((q[0] + n[0], q[1] + n[1]))
-        in_.append((q[0] - n[0], q[1] - n[1]))
-    P.poly(out_ + in_[::-1], PALE)
-    # the plate, with a thin black rim, and TECHSPEED over it
-    u0, u1 = U(165), U(472)
-    P.rounded(u0 - 0.004, v_pl - 0.004, u1 + 0.004, V(92) + 0.004, 0.034, BLACK)
-    _plate(P, u0, v_pl, u1, V(92), 0.03, skin, SERIF_NUM, 0.70, 0.06)
-    P.text("TECHSPEED", 0.0, (V(92) + total) / 2 + 0.003, 0.018, WHITE, font=TS_FONT, shear=0, width_m=0.16)
+def _panel_v2(P, total, skin):
+    """The v2's front panel (the studio front shot 514401612; its points were read off it through its fitted camera,
+    source/paint/rental_panel.png): from under the card, a black seam curving across and the stripes running on through
+    it: two thin red ones down the left, and a red flame narrowing to a point below the stud, with a yellow hook inside
+    it. The rest plain black (the blue and purple in the photos are the light on the gloss, the user)."""
+    T = _photo_points(-0.16, total)
+
+    def under(*xs):                                # a stripe on up behind the card, from its edges x at 356 down
+        return T([(xs[1], 357), (xs[1] + 58, 250), (xs[0] + 58, 250), (xs[0], 357)])
+
+    # the thin stripes on the left, one running on into the other's line
+    P.poly(_spline(T([(168, 356), (138, 412), (118, 455), (108, 510)])) + _spline(T([(112, 512), (127, 460), (150, 412), (182, 356)])), RED)
+    P.poly(under(168, 182), RED)
+    P.poly(_spline(T([(206, 356), (166, 432), (133, 492), (127, 530), (131, 580)])) +
+           _spline(T([(134, 580), (136, 535), (147, 496), (184, 446), (226, 400)])) + T([(240, 356)]), RED)
+    P.poly(under(206, 240), RED)
+    # the flame
+    P.poly(_spline(T([(232, 356), (204, 412), (170, 470), (153, 550), (152, 640), (163, 725), (174, 764)])) +
+           _spline(T([(174, 764), (182, 771), (196, 768)])) + _spline(T([(196, 768), (236, 730), (269, 684)])) +
+           _spline(T([(269, 684), (262, 600), (264, 530), (278, 450), (302, 392), (326, 350)])), RED)
+    P.poly(under(232, 324), RED)
+    # the hook in it
+    P.poly(_spline(T([(252, 352), (222, 402), (186, 466), (166, 540), (165, 620), (175, 690), (188, 740)])) +
+           T([(218, 737), (266, 658), (264, 642)]) + _spline(T([(264, 642), (246, 668), (222, 681)])) +
+           _spline(T([(222, 681), (206, 625), (195, 560), (194, 510), (206, 450), (232, 402), (266, 352)])), YELLOW)
+    P.poly(under(250, 264), YELLOW)
+    # the seam
+    P.poly(_spline(T([(60, 372), (150, 384), (225, 385), (285, 370), (340, 338), (384, 326)])) +
+           _spline(T([(384, 338), (344, 350), (290, 382), (226, 397), (150, 396), (60, 382)])), BLACK)
+    _card(P, skin)
 
 
-def _pod_left_v2(P, pd, skin, v_at):
-    """The left pod (u: front to rear, -real y; v round the section from the outer top corner, the outer face negative;
-    514252952, sidepod-ballast-fuel.jpg, the user): every colour is on its top: a big red patch with rounded corners from
-    just behind the front end to ahead of the fuel well, the Velopark logo at its rear end (its top towards the rear,
-    reading across the pod), a gold pinstripe along the top's outer edge and two gold chevrons pointing forward at the
-    front end. The outer face is black, with VELOPARK in orange and the yellow plate at the rear end. (A red band ran down
-    the outer face to the rear: the real one has none.)"""
-    uf, uw = -0.29, 0.125                                  # the front end, the well's front edge (u)
-    P.rounded(uf + 0.07, 0.022, uw - 0.01, 0.158, 0.03, RED)
-    _velopark(P, uw - 0.06, 0.092, 0.075, angle=-90)
-    us = np.linspace(uf + 0.01, uw - 0.01, 40)
-    P.band([(u, 0.008) for u in us], [(u, 0.013) for u in us], GOLD)
-    for a in (uf + 0.012, uf + 0.038):                    # the chevrons across the top's front end, pointing forward
-        vc = 0.09
-        P.poly([(a, vc), (a + 0.02, vc + 0.055), (a + 0.032, vc + 0.055), (a + 0.012, vc),
-                (a + 0.032, vc - 0.055), (a + 0.02, vc - 0.055)], GOLD)
-    P.text("VELOPARK", 0.05, v_at(0.05, 0.17), 0.030, ORANGE, font=LOGO_FONT, shear=0.15, width_m=0.20)
-    _plate(P, 0.19, v_at(-0.25, 0.12), 0.31, v_at(-0.25, 0.26), 0.02, skin, SERIF_NUM, 0.70, 0.06)
-
-
-def _pod_right_v2(img, P, sc, pd, skin):
-    """The right pod as one moulding (kart_model._pod_right; u real y, v round the section from the outer top corner):
-    its outer face traced off the side photos (red band, pinstripe, the plate) with VELOPARK over it, and on its top
-    (the paddock shots 514277469): a broad red stripe from the pod's front back to where the hood rises, the Velopark
-    logo at its rear end, a gold pinstripe along its inner edge; the hood plain black."""
-    secs = pd["secs"]
-    yrs = [s_[0] for s_ in secs]
-
-    def v_at(yr, z):                              # v on the outer face at height z (over the frame)
-        s_ = secs[int(np.argmin(np.abs(np.array(yrs) - yr)))]
-        return float(np.interp(z, s_[2], s_[1]))
-
-    def v_top(yr):                                # v at the top's inner edge
-        return float(np.interp(yr, yrs, [s_[3] for s_ in secs]))
-
-    if pd["front"] < 0:
-        _pod_left_v2(P, pd, skin, v_at)
-        return
-    # the outer face (the studio side shot 514414380 and the paddock one 514273209, laid on the model through their
-    # fitted cameras): a black strip under the top edge; a red band from the round hole forward, orange at its rear end,
-    # a gold pinstripe under it running down to the plate; the plate a slanted yellow card; ahead of it red down the
-    # front end with a black stroke curving down inside the edge and an orange flame under it; VELOPARK in orange under
-    # the pinstripe. (It was the photo trace itself, ragged and blotchy.)
-    ys_ = np.array(yrs)
-
-    def V(y, z):                                  # (real y, height) on the outer face -> v, between the sections
-        k = int(np.clip(np.searchsorted(ys_, y), 1, len(ys_) - 1))
-        a, b = secs[k - 1], secs[k]
-        t = float(np.clip((y - a[0]) / ((b[0] - a[0]) or 1), 0, 1))
-        return float(np.interp(z, a[2], a[1])) * (1 - t) + float(np.interp(z, b[2], b[1])) * t
-
-    def yz(pts, smooth=0):
-        out = [(y, V(y, z)) for y, z in pts]
-        if smooth:                                # (the sections step round the hole: even the long edges out)
-            vs = np.array([v for _, v in out])
-            k = np.ones(2 * smooth + 1) / (2 * smooth + 1)
-            vs = np.convolve(np.pad(vs, smooth, mode="edge"), k, mode="valid")
-            out = [(y, float(v)) for (y, _), v in zip(out, vs)]
-        return out
-
-    rim = -0.013                                  # the black strip along the top edge (round the front end too)
-    gold = lambda y: float(np.interp(y, [-0.17, -0.12, -0.04, 0.13], [0.352, 0.318, 0.256, 0.186]))   # noqa: E731
-    yb_ = np.linspace(-0.165, 0.128, 48)
-    lower = yz([(y, gold(y) + 0.007) for y in yb_], 4)
-    yt = np.linspace(-0.165, 0.33, 60)
-    upper = [(y, rim) for y in yt]
-    tip = _curve(10, lambda t: (-0.165 - 0.012 * math.sin(t * math.pi), rim + (lower[0][1] - rim) * t))
-    ahead = [(0.33, V(0.33, 0.09)), (0.24, V(0.24, 0.10)), (0.13, V(0.13, 0.10))]
-    band = upper + ahead + lower[::-1] + tip[::-1]
-    _grad_poly(P, band, (236, 72, 22), RED, -0.12, 0.16)
-    P.band(yz([(y, gold(y)) for y in yb_], 4), yz([(y, gold(y) - 0.0045) for y in yb_], 4), GOLD)
-    # an orange flame under the plate's front corner, a black slash through it
-    P.poly(yz([(0.236, 0.104), (0.240, 0.136), (0.262, 0.150), (0.300, 0.140), (0.296, 0.104)]), ORANGE)
-    P.poly(yz([(0.252, 0.104), (0.258, 0.148), (0.268, 0.149), (0.264, 0.104)]), BLACK)
-    # the plate: a card leaning forward, over the band's lower edge, its left edge at the pinstripe's end
-    plate = yz([(0.121, 0.229), (0.223, 0.221), (0.241, 0.125), (0.139, 0.125)])
-    _rounded_quad(P, plate, 0.012, skin["plate"])
-    cu, cv = sum(p[0] for p in plate) / 4, sum(p[1] for p in plate) / 4
-    P.text(skin["number"], cu, cv, (plate[0][1] - plate[3][1]) * 1.05, skin["num"], font=SERIF_NUM, shear=0.12)
-    # VELOPARK under the pinstripe, falling with it
-    a_, b_ = (0.0, V(0.0, 0.200)), (0.118, V(0.118, 0.140))      # (clear of the fan housing's cut-out)
-    P.text("VELOPARK", (a_[0] + b_[0]) / 2, (a_[1] + b_[1]) / 2, 0.028, ORANGE, font=LOGO_FONT, shear=0.15,
-           width_m=0.135, angle=math.degrees(math.atan2(b_[1] - a_[1], b_[0] - a_[0])))
-    # the top's stripe: from the front end back to beside the hood's front, over the outer band, its rear end round,
-    # the Velopark logo in it there (its top to the rear), a gold pinstripe just inside its inner edge (514277469, 515935974)
-    ya, yb = -0.165, 0.375
-    w_ = lambda u: 0.085 + 0.015 * _smooth01((u - ya) / 0.25)                       # noqa: E731
-    us = np.linspace(ya + 0.03, yb, 40)
-    end = _curve(16, lambda t: (ya + 0.03 - 0.03 * math.sin(t * math.pi), 0.012 + w_(ya) * (1 - t)))
-    inner = [(u, 0.012 + w_(u)) for u in us]
-    P.poly([(u, 0.012) for u in us[::-1]] + end[::-1][:-1] + inner, RED)
-    P.band([(u, v + 0.007) for u, v in inner], [(u, v + 0.011) for u, v in inner], GOLD)
-    _velopark(P, ya + 0.050, 0.012 + w_(ya) / 2, 0.046, angle=90)
-
-
-def _rounded_quad(P, pts, r, color):
-    """A convex polygon (panel coordinates) with its corners rounded to r metres."""
-    su, _ = P.scale()
-    cx, cy = sum(p[0] for p in pts) / len(pts), sum(p[1] for p in pts) / len(pts)
-    inset = []
-    for u, v in pts:                                      # each corner pulled in by ~r towards the centre
-        d = math.hypot(u - cx, v - cy)
-        inset.append((u + (cx - u) * r * 1.4 / d, v + (cy - v) * r * 1.4 / d))
-    q = [P.px(u, v) for u, v in inset]
-    rp = r * su
-    P.draw.polygon(q, fill=color)
-    P.draw.line(q + [q[0]], fill=color, width=int(2 * rp), joint="curve")
-    for x, y in q:
-        P.draw.ellipse([x - rp, y - rp, x + rp, y + rp], fill=color)
+def _pod_v2(P, pd):
+    """A v2 pod (kart_model's pods as one moulding: v round the section from the outer top corner, the outer face
+    negative; the user's onboard video, 2026-12-19), the same on both sides: the top is one wide red band with TECHSPEED in
+    white, read from beside the kart; the corner black; on the side below it a red sweep that turns down round the front
+    end into a point, and in its bend a thin gold hook. (The band and the sweep were both on the top, each half as wide:
+    the user.) The rest is black: no number on the pods."""
+    f = pd["front"]                                # +1: the front at +u (the right pod)
+    left = f < 0
+    end = 0.335 if left else 0.330                 # the pod's front end and where the paint stops behind (real y): ahead of
+    back = -0.105 if left else -0.050              # the fuel well on the left, of where the hood rises on the right
+    k = (end - back) / 0.440                       # (drawn on the left one's length)
+    Y = lambda y: f * (end + (y - 0.335) * k)                                       # noqa: E731
+    W = 1.0 if left else 0.86                      # (the right pod's top is narrower)
+    C = lambda pts: [(Y(y), v * W if v > 0 else v) for y, v in pts]                 # noqa: E731
+    # the top's band, nearly as wide as the top: from a point at the front, its outer edge bending in, to a square end
+    band = (_spline(C([(0.306, 0.108), (0.272, 0.066), (0.21, 0.038), (0.11, 0.025), (0.0, 0.021), (-0.105, 0.020)])) +
+            _spline(C([(-0.100, 0.144), (0.0, 0.145), (0.12, 0.145), (0.22, 0.142), (0.275, 0.132), (0.306, 0.108)])))
+    P.poly(band, RED)
+    # the side's sweep, just under the corner: round the front end and down the side to a point
+    sweep = (_spline(C([(-0.075, -0.030), (0.02, -0.026), (0.13, -0.022), (0.22, -0.021), (0.275, -0.026), (0.308, -0.044),
+                        (0.313, -0.066), (0.300, -0.088), (0.280, -0.105), (0.262, -0.118)])) +
+             _spline(C([(0.262, -0.118), (0.272, -0.098), (0.281, -0.082), (0.277, -0.070), (0.255, -0.063), (0.20, -0.061),
+                        (0.10, -0.059), (0.0, -0.057), (-0.080, -0.056)])))
+    P.poly(sweep, RED)
+    # the hook: a long thin arm back along under the sweep, a short thick one down the side
+    hook = (C([(0.262, -0.074)]) + _spline(C([(0.262, -0.074), (0.20, -0.0690), (0.12, -0.0665), (0.03, -0.0650)])) +
+            _spline(C([(0.03, -0.0665), (0.12, -0.0705), (0.19, -0.0765), (0.236, -0.084)])) +
+            C([(0.206, -0.120), (0.225, -0.120)]))
+    P.poly(hook, GOLD)
+    P.text("TECHSPEED", (Y(0.238) + Y(-0.072)) / 2, 0.088 * W, 0.050 * W, WHITE, font=TS_FONT, shear=0.22,
+           width_m=0.310 * k)
 
 
 def _smooth01(t):
@@ -683,47 +621,20 @@ def _smooth01(t):
     return t * t * (3 - 2 * t)
 
 
-def _pods_fleet(img, sc, skin):
+def _pods_fleet(img, sc):
     for key in ("pod_L", "pod_R"):
-        if key not in sc.panels:
-            continue
         pd = sc.panels[key]
         P = Panel(img, ATLAS[key], pd["u"], pd["v"])
         P.fill(BLACK)
-        if pd.get("kind") == "rental2":
-            _pod_right_v2(img, P, sc, pd, skin)
-            continue
-        f = pd["front"]
-        tops = pd["top"]
-        y0, y1 = tops[0][0], tops[-1][0]                      # rear end, front end
-        Uy = lambda y: f * y                                   # noqa: E731
-        top = lambda y: float(np.interp(y, [t[0] for t in tops], [t[1] for t in tops]))  # noqa: E731
-        # black along the top edge; under it a narrow flame band, red at the rear turning orange at the front, its lower
-        # edge dropping a little towards the front, a gold pinstripe under it, and black below with VELOPARK in orange
-        # (the studio side shot, 514252952, 515336126). The yellow plate low at the pod's front on the right, at its rear,
-        # just ahead of the rear tyre, on the left. (The band was twice as tall and hid the lettering, with a pale tongue
-        # and gold chevrons the real pods don't have, and the left plate was at the front.)
-        P.poly([(Uy(y), z + 0.05) for y, z in tops] + [(Uy(y), z - 0.022) for y, z in reversed(tops)], BLACK)
-        ys = np.linspace(y0, y1, 24)
-        bottom = lambda y: float(np.interp(y, [b[0] for b in pd["bottom"]], [b[1] for b in pd["bottom"]]))  # noqa: E731
-        lower = lambda y: max(top(y) - 0.075 - 0.02 * (y - y0) / (y1 - y0), bottom(y) + 0.10)          # noqa: E731
-        band = [(Uy(y), top(y) - 0.022) for y in ys] + [(Uy(y), lower(y)) for y in ys[::-1]]
-        _grad_poly(P, band, RED, ORANGE, Uy(y0), Uy(y1))
-        P.band([(Uy(y), lower(y)) for y in ys], [(Uy(y), lower(y) - 0.007) for y in ys], GOLD)
-        if f > 0:                                              # right: the plate at the front, the lettering behind it
-            pa, pb, tv = 0.12, 0.27, 0.03
-        else:                                                  # left: the plate at the rear, the lettering ahead of it
-            pa, pb, tv = y0 + 0.03, y0 + 0.17, y0 + 0.30
-        a, b = sorted((Uy(pa), Uy(pb)))
-        plate = (a, 0.12, b, 0.26)
-        _plate(P, *plate, 0.02, skin, SERIF_NUM, 0.70, 0.06)
-        P.text("VELOPARK", Uy(tv), 0.17, 0.036, ORANGE, font=LOGO_FONT, shear=0.15, width_m=0.20)
+        _pod_v2(P, pd)
 
 
-def _rear_fleet_v2(img, sc, skin):
+def _rear_fleet_v2(img, sc):
+    """The v2's rear cover (the user's onboard video, 2026-12-19): black plastic, a strip behind the seat with the
+    account's name, a round badge on each side of the face. No number on it."""
     pr = sc.panels["rear"]
     P = Panel(img, ATLAS["rear"], pr["u"], pr["v"])
-    P.fill(BLACK)                                          # the rear cover is plain black plastic
+    P.fill(BLACK)
     mk = pr["marks"]                                       # kart_model.REAR_ROWS
     # the recess in the middle of the face in its own shadow, darkest at the back (rear.jpg): a wedge from the
     # crease down to the exhaust, matching kart_model's pocket widths row by row, softened
@@ -733,68 +644,27 @@ def _rear_fleet_v2(img, sc, skin):
     # the recess's trapezoid: wide at its top edge, the sides sloping in to the tunnel round the tips
     sd.polygon([P.px(-0.25, cen[10]), P.px(0.25, cen[10]), P.px(0.17, cen[12]), P.px(0.145, cen[13]),
                 P.px(-0.145, cen[13]), P.px(-0.17, cen[12])], fill=210)
-    # a vent slot either side of the plate, ~5.5 x 1.8 cm, just over the plate's bottom (rear.jpg zoomed: one slot each
-    # side 14-20 cm out; there were two narrow ones 21-25 cm out)
+    # a vent slot either side of the middle, ~5.5 x 1.8 cm (rear.jpg zoomed: one slot each side 14-20 cm out; there were
+    # two narrow ones 21-25 cm out)
     for sx in (-1, 1):
         c0 = min(pr["cols"], key=lambda c: abs(c[0] - sx * 0.178))[1]
         sd.rounded_rectangle([P.px(sx * 0.178 - 0.0275, c0[10] + 0.006), P.px(sx * 0.178 + 0.0275, c0[10] - 0.012)], 5,
                              fill=255)
     shade = shade.filter(ImageFilter.GaussianBlur(6))
     img.paste(Image.new("RGBA", img.size, (2, 2, 3, 255)), (0, 0), shade)
-    P.text("WWW.TECHSPEEDKART.COM", 0.0, (mk["deck_front"] + mk["dish"]) / 2, 0.026, WHITE, font=TEXT_FONT, shear=0,
-           width_m=0.42)
-    for x in (-0.43, -0.34, 0.34, 0.43):                   # a plain red dot inboard, a Velopark roundel outboard
-        # at their height on the face, 21 cm over the frame, 8 cm across (rear.jpg scaled by the rear tyres and the
-        # plate, and the solved rear camera: centres at +-0.34 / +-0.43, level with the plate's bottom; at +-0.40 /
-        # +-0.49 they sat ~6 cm too far out)
+    # the strip across the deck behind the seat: a red flare at its left end, thinning to nothing along the lower edge
+    # under a gold line, and the name in white
+    v = lambda t: mk["deck_front"] - 0.012 - t                                      # noqa: E731  (t: metres back)
+    red = _spline([(-0.235, v(0.0)), (-0.175, v(0.022)), (-0.09, v(0.045)), (0.02, v(0.056)), (0.12, v(0.059))])
+    P.poly([(-0.235, v(0.0)), (0.235, v(0.0)), (0.235, v(0.062)), (-0.235, v(0.062))], (6, 6, 7))
+    P.poly(red + [(0.12, v(0.062)), (-0.235, v(0.062))], RED)
+    P.band(red, _spline([(-0.215, v(0.0)), (-0.165, v(0.017)), (-0.085, v(0.041)), (0.02, v(0.054)), (0.12, v(0.059))]), ORANGE)
+    P.text("@techspeedcircuitos", 0.085, v(0.028), 0.022, WHITE, font=TS_FONT, shear=0, width_m=0.27)
+    for x in (-0.36, 0.36):                                # at their height on the face, 21 cm over the frame
         cv = min(pr["cols"], key=lambda c: abs(c[0] - x))[1]
         cz = min(pr["colz"], key=lambda c: abs(c[0] - x))[1]
         k = list(range(8, 15))
-        vc = float(np.interp(0.21, [cz[i] for i in k][::-1], [cv[i] for i in k][::-1]))
-        _roundel(P, x, vc, 0.040, abs(x) > 0.39)
-    # the number painted on the face over the exhaust (the user: not a plate), up the face and over the round as one
-    # shape, v being the length along each section (kart_model.REAR_PLATE): a yellow shield with rounded top corners,
-    # its sides tapering in over its lowest 5.5 cm to 13 cm across at the bottom, the number in black
-    from kart_model import REAR_PLATE
-    z0, H, pw = REAR_PLATE
-    cv = min(pr["cols"], key=lambda c: abs(c[0]))[1]
-    cz = min(pr["colz"], key=lambda c: abs(c[0]))[1]
-    k = list(range(9, 15))
-    vb = float(np.interp(z0, [cz[i] for i in k][::-1], [cv[i] for i in k][::-1]))
-    rc = 0.025
-
-    def width(t):
-        if t < 0.055:
-            return pw * (0.76 + 0.24 * t / 0.055)
-        if t <= H - rc:
-            return pw
-        return pw - rc + math.sqrt(max(rc * rc - (t - (H - rc)) ** 2, 0.0))
-
-    ts = np.linspace(0.0, H, 40)
-    big = Image.new("L", (img.size[0] * 2, img.size[1] * 2), 0)
-    ImageDraw.Draw(big).polygon([tuple(2 * c for c in P.px(width(t), vb + t)) for t in ts] +
-                                [tuple(2 * c for c in P.px(-width(t), vb + t)) for t in ts[::-1]], fill=255)
-    sh = big.resize(img.size, Image.LANCZOS)
-    img.paste(Image.new("RGBA", img.size, tuple(skin["plate"]) + (255,)), (0, 0), sh)
-    # the number's figures ~3/4 of the shield's height, narrowed to fit two digits across it (Panel.text sizes the
-    # font, whose figures are only ~57 % of it: the number came out half as tall as meant)
-    f = ImageFont.truetype(SERIF_NUM, 200)
-    l_, t_, r_, b_ = f.getbbox(skin["number"])
-    fig = (b_ - t_) / 200.0
-    g = min(H * 0.74, 0.125 / ((r_ - l_) / (b_ - t_)))
-    P.text(skin["number"], 0.0, vb + H * 0.47, g / fig, skin["num"], font=SERIF_NUM, shear=0.08)
-
-
-def _pod_top_fleet(out_path):
-    """The v2 pods' top (u front->rear, v inner->outer): black, a long red decal with the Velopark logo and a
-    gold pinstripe (sidepod-ballast-fuel.jpg)."""
-    w, h = 1024, 128
-    img = Image.new("RGBA", (w, h), BLACK + (255,))
-    d = ImageDraw.Draw(img)
-    d.rounded_rectangle([60, 18, w - 120, h - 30], 22, fill=RED)
-    d.line([(40, h - 16), (w - 60, h - 16)], fill=GOLD, width=3)
-    _velopark_px(img, w * 0.62, h * 0.46, 92, 1.6)
-    img.convert("RGB").save(out_path)
+        _badge(P, x, float(np.interp(0.21, [cz[i] for i in k][::-1], [cv[i] for i in k][::-1])), 0.044)
 
 
 SKINS["rental"] = _fleet("v2")
@@ -1129,11 +999,6 @@ def pedal_plate(out_path):
     img.convert("RGB").save(out_path)
 
 
-def pod_stripe(out_path):
-    """The rental v2 pods' tops (u front->rear, v inner->outer): see _pod_top_fleet."""
-    _pod_top_fleet(out_path)
-
-
 def recoil_cover(out_path):
     """Red recoil starter cover seen face on: radial slots in two rings, black centre badge."""
     n = 512
@@ -1197,16 +1062,24 @@ def skins_dir(variant):
 def paint_skins(sc, names, out_dir):
     """Paint the named skins of sc's variant into out_dir/<skin>/. Returns {skin_name: livery path}."""
     every = skins_for(sc.variant)
-    skins = {}
-    for name in names:
+    skins = {name: os.path.join(out_dir, name, "body_livery.png") for name in names}
+    fleet, worn = {}, None
+    for name, path in skins.items():
         skin = every[name]
-        skin_dir = os.path.join(out_dir, name)
-        os.makedirs(skin_dir, exist_ok=True)
-        path = os.path.join(skin_dir, "body_livery.png")
-        livery(sc, skin, path)
-        if skin.get("worn"):                        # these liveries come on worn tyres
-            tyre(os.path.join(skin_dir, "tyre.png"), used=True)
-        skins[name] = path
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        if skin.get("style"):
+            fleet[path] = skin
+        else:
+            livery(sc, skin, path)
+        if skin.get("worn"):                        # these liveries come on worn tyres, the same on every one
+            out = os.path.join(out_dir, name, "tyre.png")
+            if worn is None:
+                worn = out
+                tyre(out, used=True)
+            else:
+                shutil.copy(worn, out)
+                shutil.copy(worn[:-4] + "_rough.png", out[:-4] + "_rough.png")
+    _fleet_liveries(sc, fleet)
     return skins
 
 
@@ -1223,7 +1096,6 @@ def generate(sc, out_dir):
     shroud(os.path.join(out_dir, "radiator_shroud.png"))
     badge(os.path.join(out_dir, "logo_badge.png"))
     pedal_plate(os.path.join(out_dir, "pedal_plate.png"))
-    pod_stripe(os.path.join(out_dir, "pod_stripe.png"))
     recoil_cover(os.path.join(out_dir, "recoil_cover.png"))
     tread_plate(os.path.join(out_dir, "tread_plate.png"))
     first = sorted(skins_for(sc.variant))[0]

@@ -24,9 +24,10 @@ ROOT = os.path.dirname(HERE)
 OUT = os.path.join(ROOT, "docs", "screens")
 SIZE = (1600, 900)
 
+# (the first two from a little to the side: from further ahead a light shone on the v2's pod, over TECHSPEED)
 SHOTS = [
-    ("1-rental", "rental", "01_techspeed", (-1.85, 2.35, 1.05), (0, 0.0, 0.22), 50),
-    ("2-rental-v1", "rental_v1", "07_techspeed", (-1.85, 2.35, 1.05), (0, 0.0, 0.22), 50),
+    ("1-rental", "rental", "01_techspeed", (-2.2, 2.05, 1.08), (0, 0.0, 0.22), 48),
+    ("2-rental-v1", "rental_v1", "07_techspeed", (-2.2, 2.05, 1.08), (0, 0.0, 0.22), 48),
     ("3-rental-rear", "rental", "12_techspeed", (1.9, -2.3, 1.15), (0, -0.05, 0.2), 50),
     ("4-rental-v1-side", "rental_v1", "23_techspeed", (3.4, 0.35, 0.55), (0, 0.0, 0.25), 60),
 ]
@@ -80,7 +81,7 @@ def main():
     # livery grid: the first 4 liveries of the rental v2 and v1
     tiles = []
     for variant, skins in grid.items():
-        skin_previews(variant, skins)
+        skin_previews(variant, skins, files=("preview.jpg",))
         for skin in skins:
             p = os.path.join(textures.skins_dir(variant), skin, "preview.jpg")
             if os.path.exists(p):

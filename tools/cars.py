@@ -109,6 +109,7 @@ for _hp in ("9hp", "11hp", "13hp"):
 
 # the 13hp again with a Christmas hat on the engine's air box, a kart of its own so that nobody has to have it (AC only)
 CHRISTMAS_CAR = "techspeed_rental_13hp_christmas"
+CHRISTMAS_SKIN = "25_techspeed"      # its only livery, for 25 December (36 more made the download bigger)
 
 
 def governed_torque(car, step=50):
@@ -145,7 +146,7 @@ ACTIVE_CARS = {cid: c for cid, c in CARS.items() if c["variant"] in BUILD_VARIAN
 
 
 # what the AC converter builds
-AC_CARS = dict(ACTIVE_CARS, **{CHRISTMAS_CAR: dict(CARS["techspeed_rental_13hp"], christmas_hat=True,
+AC_CARS = dict(ACTIVE_CARS, **{CHRISTMAS_CAR: dict(CARS["techspeed_rental_13hp"], christmas_hat=True, skins=(CHRISTMAS_SKIN,),
                                                    name=CARS["techspeed_rental_13hp"]["name"] + " Christmas")})
 
 
@@ -157,6 +158,7 @@ def release_build():
 
 def built_skins(names):
     """The skins a build carries: the source keeps every livery of the fleet (textures.FLEET_SIZE), the release
-    build ships them all, a local build only the first (fewer previews to render, smaller archives)."""
+    build ships them all, a local build only the first (fewer previews to render, smaller archives). A car with
+    "skins" of its own (the Christmas kart) carries those instead, in both builds."""
     names = sorted(names)
     return names if release_build() else names[:1]

@@ -4,6 +4,16 @@ What's new in each version. Downloads are on the [releases page](https://github.
 
 ## [Unreleased]
 
+## [0.4.1] - 2026-12-25
+
+- The v2 wears Techspeed's new livery, with sharp red and yellow stripes and one number card, on the front panel.
+- The v2's numbers have two digits, 01 to 36, as on the real karts.
+- The numbers are the same size on every kart and fit inside their yellow cards; the two-digit ones ran over the edges.
+- A timing sensor beside the front number, with a green light that blinks slowly; in Assetto Corsa, with Custom Shaders Patch.
+- Assetto Corsa: the nose, side pods, front panel and rear cover shake as you drive, with Custom Shaders Patch.
+- Assetto Corsa: the karts' pictures in the car selector have the dark background of the game's own cars, no longer white.
+- Assetto Corsa: the Christmas kart comes only as number 25, for 25 December.
+
 ## [0.4.0] - 2026-12-25
 
 - Assetto Corsa: a Christmas gift, the Techspeed Rental v2 13hp Christmas, a kart with a Santa hat on the engine.
@@ -99,7 +109,8 @@ What's new in each version. Downloads are on the [releases page](https://github.
 - 36 liveries per version, with worn tyres on every third kart.
 - Assetto Corsa: Custom Shaders Patch needed for the single gear and the clutch heat.
 
-[Unreleased]: https://github.com/albertowd/techspeed-kart/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/albertowd/techspeed-kart/compare/v0.4.1...HEAD
+[0.4.1]: https://github.com/albertowd/techspeed-kart/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/albertowd/techspeed-kart/compare/v0.3.1...v0.4.0
 [0.3.1]: https://github.com/albertowd/techspeed-kart/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/albertowd/techspeed-kart/compare/v0.2.0...v0.3.0

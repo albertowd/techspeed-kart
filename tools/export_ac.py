@@ -1090,6 +1090,11 @@ def ac_material(name, tex_name, maps=None):
 
 
 # ----------------------------------------------------------------- kn5 writers
+# the plastics CSP crumples in crashes (DEFORMING): each hangs on a node of its own, and the script that shakes the
+# plastics (csp_plastics) turns that one, so that neither undoes the other
+SHAKEN = {"PART_NOSE": "SHAKE_NOSE", "PART_REAR_COVER": "SHAKE_REAR_COVER"}
+
+
 def build_kn5(nodes, baked, y_cog, tex_dir, root_name, tyre_wear=None, far_tyres=False):
     """tyre_wear: the (still, spinning) PNG bytes of the wear stages past the new tyre (tyre_wear_stages()[1:]): each
     tyre gets a hidden copy per stage, its material tyre_wear_N, for extension/tyres.lua to show in turn. far_tyres:
@@ -1143,8 +1148,13 @@ def build_kn5(nodes, baked, y_cog, tex_dir, root_name, tyre_wear=None, far_tyres
             remap["SUSP_" + key] = (world["SUSP_" + key], susp)
         world["SUSP_" + key] = susp
     parents = {}
+    for name in SHAKEN:                              # hung on a node of its own that extension/plastics.lua turns
+        if name in world:
+            parents[name] = SHAKEN[name]
+            world[SHAKEN[name]] = world[name].copy()
     for name, (parent, _local) in nodes.items():
-        if name.startswith(("DIR_", "HAT_")):          # (the Christmas hat's joints: each hangs on the one before)
+        # (the Christmas hat's joints, each on the one before; the timing sensor, on the front panel)
+        if name.startswith(("DIR_", "HAT_")) or name == "SENSOR":
             parents[name] = parent
     for key in ("LF", "RF"):
         tie_in, tie = "TIEROD_" + key, "TIEROD_%s_OUT" % key
@@ -1868,6 +1878,194 @@ end
 """ % BALLAST_MAX)
 
 
+# the kart's own acceleration in a car script's update(dt): ax, ay, az (g; to its left, up, forward), from its velocity so
+# it works in replays too. The script holds them and lastV (nil: start again)
+LUA_ACCELERATION = """\
+  local v, l, u = car.velocity, car.look, car.up
+  if lastV then
+    local dx, dy, dz = v.x - lastV.x, v.y - lastV.y, v.z - lastV.z
+    if dx * dx + dy * dy + dz * dz < 100 then                           -- (not when it's put somewhere else)
+      local k = (1 - math.exp(-dt * 40)) / (dt * 9.81)                  -- smoothed over 25 ms, in g
+      local keep = math.exp(-dt * 40)
+      -- the car's left: up x forward
+      local sx, sy, sz = u.y * l.z - u.z * l.y, u.z * l.x - u.x * l.z, u.x * l.y - u.y * l.x
+      ax = ax * keep + (dx * sx + dy * sy + dz * sz) * k
+      ay = ay * keep + (dx * u.x + dy * u.y + dz * u.z) * k
+      az = az * keep + (dx * l.x + dy * l.y + dz * l.z) * k
+    end
+  end
+  lastV = lastV or vec3()
+  lastV:set(v)
+"""
+
+
+# How each plastic shakes on its mounts (csp_plastics). hold: the point it turns about, in its box (0 to 1 across x to
+# the left, y up, z forward); turn: how far it turns about x, y and z (rad for a push of 1 g on a 10 cm arm); lift: how
+# far it goes up and down (m for 1 g); rate (Hz), damping (share of critical); most: its limits (rad, m); buzz: with the
+# engine (rad). The nose is held in its middle, its wings free; each pod by its inner side; the rear cover by its front
+# edge. The front panel (its figures in csp_plastics) has its foot over the nose's middle, and never goes into it.
+PLASTICS = {
+    "PART_NOSE": dict(hold=(0.5, 0.2, 0.7), turn=(0.0040, 0.0020, 0.0060), lift=0.0010, rate=11, damping=0.13,
+                      most=(0.016, 0.0030), buzz=0.0012),
+    "PART_POD_L": dict(hold=(0.0, 0.1, 0.5), turn=(0.0040, 0.0025, 0.0085), lift=0.0010, rate=13, damping=0.14,
+                       most=(0.024, 0.0035), buzz=0.0012),
+    "PART_POD_R": dict(hold=(1.0, 0.1, 0.5), turn=(0.0040, 0.0025, 0.0085), lift=0.0010, rate=12.4, damping=0.14,
+                       most=(0.024, 0.0035), buzz=0.0012),
+    "PART_REAR_COVER": dict(hold=(0.5, 0.3, 0.85), turn=(0.0055, 0.0020, 0.0032), lift=0.0010, rate=11.6, damping=0.13,
+                            most=(0.014, 0.0030), buzz=0.0012),
+}
+
+
+def csp_plastics(out, nodes, baked, y_cog):
+    """extension/plastics.lua: the plastics (PLASTICS and the front panel) shake a little on their mounts, the timing
+    sensor on the front panel (kart_model._timing_sensor) a little more, its light blinking (CSP). Each moves whole: in
+    BeamNG.drive they bend too. Without CSP all stay still, the light out."""
+    ext = os.path.join(out, "extension", "ext_config.ini")
+    n = open(ext, encoding="utf-8").read().count("[SCRIPT_")
+    with open(ext, "a", encoding="utf-8", newline="\r\n") as f:
+        f.write("\n[SCRIPT_%d]\n; the plastics and the timing sensor shake a little, the sensor's light blinks\n"
+                "SCRIPT = plastics.lua\n" % n)
+    v = lambda a: "vec3(%.5f, %.5f, %.5f)" % tuple(a)                     # noqa: E731
+    row = ("  { node = '%s', x = %s, y = %s, z = %s,\n    pivot = %s, centre = %s, arm = %s, spin = %.3f,\n"
+           "    turn = { %.4f, %.4f, %.4f }, lift = %.4f, rate = %.1f, damping = %.2f, most = %.3f, mostLift = %.4f, buzz = %.4f },")
+    axes = np.eye(3)
+    rows = []
+    # the panel turns about its lower mount, the strap from the floor behind its neck (the parts' nodes are the kart's
+    # frame moved to the centre of gravity, so a point of them is the kart's own)
+    pivot = C @ np.array([0.0, float(warp_y(0.70)), 0.30])
+    rows.append(row % ("PART_FRONT_PANEL", *map(v, axes), v(pivot), v((0, 0, 0)), v((-0.4, 1, -1)), 0,
+                       0.010, 0, 0.010, 0, 9, 0.16, 0.030, 0, 0.0010))
+    own = np.linalg.inv((C @ bb.node_world(nodes, "SENSOR")[:3, :3] @ C.T).T)     # the car's axes in the sensor's own
+    rows.append(row % ("SENSOR", *map(v, axes @ own), v((0, 0, 0)), v((0, 0, 0)), v((-0.4, 1, -1)), 0,
+                       0.022, 0, 0.022, 0, 13, 0.13, 0.075, 0, 0.0050))
+    for part, p in PLASTICS.items():
+        pts = [b.pos for b in baked if b.node == part and not b.optional]
+        if not pts:
+            continue
+        pts = np.vstack(pts) @ C.T
+        lo, hi = pts.min(0), pts.max(0)
+        pivot, centre = lo + (hi - lo) * p["hold"], (lo + hi) / 2
+        spin = ((hi - lo)[[0, 2]] ** 2).sum() / 12 / 0.1                  # (its own weight's hold-back, over the arm)
+        rows.append(row % (SHAKEN.get(part, part), *map(v, axes), v(pivot), v(centre - (0, y_cog, 0)),
+                           v((centre - pivot) / 0.1), spin, *p["turn"], p["lift"], p["rate"], p["damping"], *p["most"],
+                           p["buzz"]))
+    panel = np.vstack([b.pos for b in baked if b.node == "PART_FRONT_PANEL" and not b.optional]) @ C.T
+    foot = panel[panel[:, 2] > panel[:, 2].max() - 0.04]
+    rests = ", ".join(v((x, foot[:, 1].mean(), foot[:, 2].max())) for x in (foot[:, 0].min(), foot[:, 0].max()))
+    open(os.path.join(out, "extension", "plastics.lua"), "w", encoding="utf-8", newline="\n").write(
+        """-- The plastics (front panel, nose, side pods, rear cover) shake a little on their mounts as the kart brakes, corners,
+-- hits bumps and buzzes with the engine; the timing sensor on the front panel a little more, its green light blinking
+-- slowly.
+-- Each is a stiff damped spring for every way it turns (about x: the car's left, y: up, z: forward) and for going up and
+-- down, pushed the other way to the kart's acceleration where the part is. They are turned from their resting matrices,
+-- kept from the first frame, as pedals.lua does.
+local parts = {
+%s
+}
+local FOOT = { %s }      -- the front panel's foot, its two front corners,
+local OVER = 0.0025                      -- m: as far as it may come down towards the nose
+local light = ac.findMeshes('material:sensor_led')
+local EVERY, LIT = 1.6, 0.35             -- s: a blink each, and how long it is lit
+local GLOW = rgb(%.2f, %.2f, %.2f)
+local FAR = 40                           -- m from the camera: not worth moving
+local lastV, lastW, clock, glowing = nil, nil, math.random() * 100, -1
+local ax, ay, az = 0, 0, 0               -- the kart's acceleration (g): to its left, up, forward
+local wx, wy, wz = 0, 0, 0               -- how its turning speeds up about the same axes (g per metre)
+local colour = rgb()
+local panel, nose
+for i, p in ipairs(parts) do
+  if p.node == 'PART_FRONT_PANEL' then panel = p elseif p.node == 'SHAKE_NOSE' then nose = p end
+  p.at, p.speed, p.push, p.phase, p.nodes, p.rest = { 0, 0, 0, 0 }, { 0, 0, 0, 0 }, { 0, 0, 0, 0 }, i * 1.7, {}, {}
+  local found = ac.findNodes('?' .. p.node)
+  for k = 1, #found do                   -- one in each level of detail
+    p.nodes[k] = found:at(k):getTransformationRaw()
+    p.rest[k] = p.nodes[k]:clone()
+  end
+  p.toPivot, p.fromPivot = mat4x4.translation(vec3(-p.pivot.x, -p.pivot.y, -p.pivot.z)), vec3()
+end
+
+-- a push that gives less and less the harder it is
+local function soft(f) return f / (1 + math.abs(f) / 2.5) end
+
+local function swing(p, dt)
+  local steps = math.ceil(dt / 0.002)
+  local h, w = dt / steps, p.rate * 2 * math.pi
+  for i = 1, 4 do
+    local to, most, at, speed = p.push[i], i < 4 and p.most or p.mostLift, p.at[i], p.speed[i]
+    if most > 0 then
+      for _ = 1, steps do
+        speed = speed + (w * w * (to - at) - 2 * p.damping * w * speed) * h
+        at = at + speed * h
+        if math.abs(at) > most then at, speed = at > 0 and most or -most, 0 end
+      end
+      p.at[i], p.speed[i] = at, speed
+    end
+  end
+end
+
+-- the front panel's foot comes to rest on the nose instead of going into it
+local function rest_foot()
+  for _, c in ipairs(FOOT) do
+    local nx, nz = c.x - nose.pivot.x, c.z - nose.pivot.z
+    local up = nose.at[3] * nx - nose.at[1] * nz + nose.at[4]                          -- the nose under it
+    local most = (panel.at[3] * (c.x - panel.pivot.x) - up + OVER) / (c.z - panel.pivot.z)
+    if panel.at[1] > most then
+      panel.at[1], panel.speed[1] = most, math.min(panel.speed[1], 0)
+    end
+  end
+end
+
+function script.update(dt)
+  if dt <= 0 then return end
+  clock = clock + dt
+  -- the light: a quick rise, a softer fall, off in between
+  local t = clock %% EVERY
+  local lit = math.min(1, t / 0.03) * math.max(0, math.min(1, (LIT - t) / 0.08))
+  if lit ~= glowing then
+    glowing = lit
+    light:setMaterialProperty('ksEmissive', colour:setScaled(GLOW, lit * 25))
+  end
+  if car.distanceToCamera > FAR then lastV, lastW = nil, nil return end
+  dt = math.min(dt, 0.05)
+%s  local w = car.angularVelocity
+  if lastW then
+    local dx, dy, dz = w.x - lastW.x, w.y - lastW.y, w.z - lastW.z
+    local k, keep = (1 - math.exp(-dt * 40)) / (dt * 9.81), math.exp(-dt * 40)
+    local sx, sy, sz = u.y * l.z - u.z * l.y, u.z * l.x - u.x * l.z, u.x * l.y - u.y * l.x
+    wx = wx * keep + (dx * sx + dy * sy + dz * sz) * k
+    wy = wy * keep + (dx * u.x + dy * u.y + dz * u.z) * k
+    wz = wz * keep + (dx * l.x + dy * l.y + dz * l.z) * k
+  end
+  lastW = lastW or vec3()
+  lastW:set(w)
+  local buzz = car.rpm > 300 and 0.5 + 0.5 * car.gas or 0
+  for _, p in ipairs(parts) do
+    -- the push on it: the other way to its own middle's acceleration
+    local c, a = p.centre, p.arm
+    local fx, fy, fz = -ax - (wy * c.z - wz * c.y), -ay - (wz * c.x - wx * c.z), -az - (wx * c.y - wy * c.x)
+    p.push[1] = p.turn[1] * soft(a.y * fz - a.z * fy - p.spin * wx)
+    p.push[2] = p.turn[2] * soft(a.z * fx - a.x * fz - p.spin * wy)
+    p.push[3] = p.turn[3] * soft(a.x * fy - a.y * fx - p.spin * wz)
+    p.push[4] = p.lift * soft(fy)
+    swing(p, dt)
+  end
+  if panel and nose then rest_foot() end
+  for _, p in ipairs(parts) do
+    local s1, s2 = math.sin(clock * 91 + p.phase) * buzz * p.buzz, math.sin(clock * 73 + p.phase * 2) * buzz * p.buzz
+    local turn = mat4x4.rotation(p.at[1] + s1, p.x)
+    if p.turn[2] > 0 then turn = turn:mul(mat4x4.rotation(p.at[2], p.y)) end
+    turn = turn:mul(mat4x4.rotation(p.at[3] + s2, p.z))
+    p.fromPivot:set(p.pivot)
+    p.fromPivot.y = p.pivot.y + p.at[4]
+    turn = p.toPivot:mul(turn):mul(mat4x4.translation(p.fromPivot))
+    for k = 1, #p.nodes do p.nodes[k]:set(turn:mul(p.rest[k])) end
+    ac.debug(p.node .. ': turned (deg), up (mm)', string.format('%%.2f, %%.2f, %%.2f, %%.1f', math.deg(p.at[1]),
+      math.deg(p.at[2]), math.deg(p.at[3]), p.at[4] * 1000))
+  end
+end
+""" % ("\n".join(rows), rests, *MATERIALS["sensor_led"]["glow"], LUA_ACCELERATION))
+
+
 def csp_christmas_hat(out, nodes):
     """extension/christmas_hat.lua: the hat on the engine's air box swings (kart_model._christmas_hat: HAT_1.. are its
     joints, each hung on the one before) (CSP). Without CSP it stays drooped, as modelled."""
@@ -1910,22 +2108,7 @@ function script.update(dt)
   ac.boostFrameRate()
   dt = math.min(dt, 0.05)
   clock = clock + dt
-  local v, l, u = car.velocity, car.look, car.up
-  if lastV then
-    local dx, dy, dz = v.x - lastV.x, v.y - lastV.y, v.z - lastV.z
-    if dx * dx + dy * dy + dz * dz < 100 then                           -- (not when it's put somewhere else)
-      local k = (1 - math.exp(-dt * 40)) / (dt * 9.81)                  -- smoothed over 25 ms, in g
-      local keep = math.exp(-dt * 40)
-      -- the car's left: up x forward
-      local sx, sy, sz = u.y * l.z - u.z * l.y, u.z * l.x - u.x * l.z, u.x * l.y - u.y * l.x
-      ax = ax * keep + (dx * sx + dy * sy + dz * sz) * k
-      ay = ay * keep + (dx * u.x + dy * u.y + dz * u.z) * k
-      az = az * keep + (dx * l.x + dy * l.y + dz * l.z) * k
-    end
-  end
-  lastV = lastV or vec3()
-  lastV:set(v)
-  local speed = car.speedKmh / 3.6
+%s  local speed = car.speedKmh / 3.6
   local wind = math.min(1.1, (speed / 24) ^ 2)
   local flutter = wind * (math.sin(clock * 23) + math.sin(clock * 37.3 + 1) + math.sin(clock * 61.7 + 2)) * 0.16
   local shake = car.rpm > 300 and 0.10 * math.sin(clock * 78) * (0.4 + car.gas) or 0
@@ -1957,7 +2140,7 @@ function script.update(dt)
   end
   ac.debug('hat: push forward, left (g)', string.format('%%.2f, %%.2f', forward, left))
 end
-""" % "\n".join(rows))
+""" % ("\n".join(rows), LUA_ACCELERATION))
 
 
 def shadow_png(path, w, h, blur):
@@ -2060,11 +2243,13 @@ def export(car_id, out_root):
 
     # skins
     skins_src = skins_dir(car["variant"])            # painted by tools/paint_skins.py (build/skins/<variant>)
-    skins = built_skins(os.listdir(skins_src))
+    skins = car.get("skins") or built_skins(os.listdir(skins_src))
     if wear:
         csp_tyre_wear(out, [s for s in skins if os.path.exists(os.path.join(skins_src, s, "tyre.png"))])
     if hp["ballast"]:
         csp_ballast(out)
+    if "SENSOR" in nodes:
+        csp_plastics(out, nodes, baked, y_cog)
     if "HAT_1" in nodes:
         csp_christmas_hat(out, nodes)
     for skin in skins:
@@ -2081,7 +2266,7 @@ def export(car_id, out_root):
         json.dump(dict(skinname=skin.replace("_", " ").title(), drivername="", country="Brazil",
                        team="Techspeed", number=int(num), priority=1),
                   open(os.path.join(sd, "ui_skin.json"), "w", encoding="utf-8"), indent=2)
-        prev = os.path.join(skins_src, skin, "preview_hat.jpg" if hat else "preview.jpg")
+        prev = os.path.join(skins_src, skin, "preview_hat.jpg" if hat else "preview_ac.jpg")
         if os.path.exists(prev):
             shutil.copy(prev, os.path.join(sd, "preview.jpg"))
         # the skin's icon in AC's selector: the front panel's number plate (it was cut from the side pods' print,

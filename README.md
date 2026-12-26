@@ -36,9 +36,10 @@ In BeamNG.drive the three rentals of each version share one chassis, so they wei
 132 kg (v1) without the driver. The game seats you in the kart, 89 kg by default; set your weight in the pause menu's
 vehicle configuration, Occupants. AI karts run without a driver's weight unless you seat one there.
 
-Every kart comes in its fleet's livery, karts 1 to 36, as photographed at the track. The v2 is gloss black with red
-and orange flames, and the v1 black, red and gold, both with Techspeed's own lettering, the Velopark logos and yellow
-number plates. Every third kart runs on worn tyres.
+Every kart comes in its fleet's livery, karts 1 to 36, as on the real karts. The v2 wears Techspeed's new livery, gloss
+black with red and yellow stripes, and the v1 is black, red and gold, both with Techspeed's own lettering and a yellow
+number card. Beside the front number is the timing sensor, its green light blinking. Every third kart runs on worn tyres.
+The Christmas kart comes only as number 25, for 25 December.
 
 ![Liveries](docs/liveries.jpg)
 
@@ -66,6 +67,7 @@ The karts run in plain Assetto Corsa, but with [Custom Shaders Patch](https://ac
 - Tyres that change with the rain, and a new tyre's red line that wears off over the first 2 km.
 - A nose and rear cover that crumple in crashes.
 - The ballast: its blocks and their weight.
+- The nose, side pods, front panel and rear cover shaking as you drive, and the timing sensor's green light blinking.
 - The Christmas kart's hat swinging; without CSP it stands still.
 
 ## Driving them

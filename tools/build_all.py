@@ -9,7 +9,7 @@ so a release never ships silent karts.
 1. source/<variant>/<variant>.blend is generated only if missing (or with
    --regen-source), so edits made in Blender survive rebuilds.
 2. the liveries the build carries, painted into build/skins/<variant>/ (tools/paint_skins.py; they are not kept in
-   the source), and their preview renders (AC preview.jpg, BeamNG thumbnails).
+   the source), and their preview renders (AC's in a dark showroom, BeamNG's thumbnails on white).
 3. AC cars -> build/ac/content/cars/<car_id>/
 4. BeamNG vehicle -> build/beamng/vehicles/techspeed_kart/
 5. archives -> build/dist/, with the same names in every version (BeamNG's rule for mod zips: only A-Z a-z 0-9 - _,

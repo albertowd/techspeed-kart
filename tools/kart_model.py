@@ -298,7 +298,9 @@ ATLAS = {
     "pod_L":     (0.30, 0.25, 1.00, 0.50),
     "pod_R":     (0.30, 0.50, 1.00, 0.75),
     "rear":      (0.00, 0.75, 1.00, 1.00),
+    "tape":      (0.32, 0.70, 0.48, 0.745),      # the timing sensor's, in a corner of pod_R no pod uses
 }
+TAPE_SIZE = (0.082, 0.050)     # the tape's metres on it: round the sensor, along it
 
 
 @dataclass
@@ -1017,6 +1019,10 @@ def _damage_groups(sc):
     for group in [g for g, _ in DAMAGE_GROUPS] + list(PROTECTOR_GROUPS):
         if group in used:
             sc.node(group, "BODY")
+    for n in [n for n in sc.nodes if n.name == "SENSOR"]:          # on the front panel (_timing_sensor)
+        n.parent = "PART_FRONT_PANEL"
+        sc.nodes.remove(n)
+        sc.nodes.append(n)
 
 
 def on_body(node):
@@ -2294,6 +2300,79 @@ def _panel_clips(sc, m, k):
 PANEL_FOOT_Z = 0.1995      # the bill ~3 mm over the nose deck (tools/dev: it sank 8 mm into it)
 
 
+# The timing sensor beside the number on the front panel (the user's onboard video, 2026-12-19, and the user): a dark box
+# lying up the panel, longer than it is wide, over the lower corner of the card on the kart's right; a strip of white tape
+# across it with the kart's number in pen, torn off roughly; its green light faces forward and blinks slowly. It has a
+# node of its own, on the panel: in BeamNG it is drawn with the panel and gives with it; in AC a Custom Shaders Patch
+# script rocks both and blinks the light (export_ac.csp_front_panel).
+SENSOR_AT = (0.103, 0.535)     # its middle on the panel's face: out to the kart's right, up the face (the panel's v)
+SENSOR_SIZE = (0.056, 0.078, 0.032)            # across, up the panel, off it
+SENSOR_TAPE = (-0.034, 0.012)                  # the tape's edges along the box, the second one torn
+
+
+def _timing_sensor(sc, m, s_, k, nf):
+    """The sensor on the panel m (_panel_volume's: s_ each section's length up the face, k points a section, the first
+    nf + 1 across its front face)."""
+    face = m.verts.reshape(-1, k, 3)[:, :nf + 1]
+    x, v = SENSOR_AT
+
+    def on_face(x, v):
+        i = int(np.clip(np.searchsorted(s_, v), 1, len(s_) - 1))
+        row = face[i - 1] + (face[i] - face[i - 1]) * (v - s_[i - 1]) / (s_[i] - s_[i - 1])
+        row = row[np.argsort(row[:, 0])]
+        return np.array([np.interp(x, row[:, 0], row[:, j]) for j in range(3)])
+
+    w, h, d = SENSOR_SIZE
+    across = on_face(x - w / 2, v) - on_face(x + w / 2, v)
+    up = on_face(x, v + h / 2) - on_face(x, v - h / 2)      # x to the kart's left, y up the panel, z out of its face
+    at = np.mean([on_face(x + a * w / 2, v + b * h / 2) for a in (-1, 0, 1) for b in (-1, 0, 1)], axis=0)
+    sc.node("SENSOR", "BODY", ml.frame(at, across, up))                         # (_damage_groups hangs it on the panel)
+    n = "SENSOR"
+
+    def block(name, material, centre, size, bevel):
+        b = ml.box(centre, size)
+        b.modifiers = [("bevel", bevel, 3)]
+        sc.add(name, material, b, n)
+
+    # its holder, the foot sunk into the panel's curve, a lip up each side; the box
+    block("sensor_holder", "sensor_case", (0, 0, 0.001), (w + 0.006, h + 0.006, 0.010), 0.002)
+    for sx, side in ((-1, "L"), (1, "R")):
+        block("sensor_lip_" + side, "sensor_case", (sx * (w / 2 + 0.002), 0, 0.009), (0.004, h * 0.45, 0.014), 0.001)
+    block("sensor_case", "sensor_case", (0, 0, 0.005 + d / 2), (w, h, d), 0.004)
+    # the tape, over the top and a little down both sides, on the livery (textures._tape writes each kart's number on it)
+    half, top, r, o = w / 2, 0.005 + d, 0.004, 0.0004
+    turn = [(half - r + (r + o) * math.sin(a), top - r + (r + o) * math.cos(a)) for a in np.linspace(math.pi / 2, 0, 5)]
+    path = [(half + o, top - 0.015)] + turn
+    path = np.array(path + [(x_, top + o) for x_ in np.linspace(half - r, r - half, 14)[1:-1]] + [(-a, b) for a, b in path[::-1]])
+    along = np.r_[0, np.cumsum(np.linalg.norm(np.diff(path, axis=0), axis=1))]
+    along /= along[-1]
+    y0, y1 = SENSOR_TAPE
+    torn = y1 + 0.0022 * np.random.default_rng(4).uniform(-1, 1, len(path)) + 0.003 * (along - 0.5)
+    ring = lambda y: np.c_[path[:, 0], y * np.ones(len(path)), path[:, 1]]                        # noqa: E731
+    au0, av0, au1, av1 = ATLAS["tape"]
+    n_ = len(path)
+    tv = lambda y: av0 + (av1 - av0) * (y - y0) / (y1 + 0.004 - y0)                               # noqa: E731
+    tu = au1 - (au1 - au0) * along                                       # (read from ahead of the kart)
+    faces = [(i, i + n_, i + 1 + n_, i + 1) for i in range(n_ - 1)]
+    uvs = [(tu[i], tv(y0)) for i in range(n_)] + [(tu[i], tv(torn[i])) for i in range(n_)]
+    tape = ml.Mesh(np.vstack([ring(y0), ring(torn)]), faces, [tuple(uvs[k_] for k_ in f) for f in faces])
+    sc.add("sensor_tape", "body_livery", tape, n)
+    # the light, on the box's face above the tape (the user), in a black ring
+    led = (0.0, 0.0255, 0.005 + d)
+    sc.add("sensor_led_ring", "sensor_case",
+           ml.lathe([(0.0, -0.002), (0.0058, -0.002), (0.0058, 0.0008), (0.0040, 0.0008), (0.0040, -0.0005), (0.0, -0.0005)],
+                    20, origin=led, axis=(0, 0, 1), closed_ends=True), n)
+    sc.add("sensor_led", "sensor_led",
+           ml.lathe([(0.0, -0.001)] + [(0.0036 * math.cos(a), 0.0004 + 0.0030 * math.sin(a))
+                                       for a in np.linspace(0, math.pi / 2, 6)],
+                    16, origin=led, axis=(0, 0, 1), closed_ends=True), n)
+    # the thin cord it is tied with, a loop lying on the card beside it
+    loop = ml.catmull(np.array([(w / 2 - 0.004, 0.012, 0.012), (w / 2 + 0.010, 0.010, 0.009), (w / 2 + 0.015, 0.020, 0.0035),
+                                (w / 2 + 0.006, 0.031, 0.0035), (w / 2 - 0.012, 0.030, 0.0035),
+                                (w / 2 - 0.016, 0.020, 0.010)]), 5)
+    sc.add("sensor_cord", "sensor_case", ml.tube(loop, 0.0009, 6), n)
+
+
 def _front_panel_rental(sc):
     """Rental front panel (front.jpg, front-panel-nose.jpg): wide plate on top, narrow waist, flared foot over the
     nose's centre. A separate moulding from the nose (_nose_rental)."""
@@ -2357,6 +2436,7 @@ def _front_panel_rental(sc):
     sc.panels["panel"] = dict(u=(-0.16, 0.16), v=(0.0, float(total)),
                               width=[(float(a), float(b)) for a, b in zip(s_, width)])
     _panel_clips(sc, m, k)
+    _timing_sensor(sc, m, s_, k, nf)
     # support rod from the steering column's clamp up and forward (~35 deg) to the back of the panel's upper
     # part (side-right.jpg); it hung in the air once the column foot moved forward
     sw, cb = np.array(SW_CENTER), np.array(COL_BASE)
@@ -3131,8 +3211,6 @@ REAR_HALF = 0.545
 #   closing in to ~19.5 cm where it meets the upright rear face 18.5 cm behind the axle
 REAR_FENDER_R = 0.215
 REAR_FACE_Y = -0.705     # the rear face, upright, ~4.5 cm behind the tyres
-REAR_PLATE = (0.222, 0.105, 0.082)  # v2: the number painted on the rear face over the exhaust: its bottom (the foot of
-                                    # the round), its height up over the round and its half width: 16.5 x 10.5 cm (rear.jpg)
 # v2 rear cover section rows the livery is laid out on (textures._rear_fleet_v2)
 REAR_ROWS = dict(deck_front=2, dish=4, lip=7, groove=9, band_top=10, band_bottom=11, hole_top=12)
 

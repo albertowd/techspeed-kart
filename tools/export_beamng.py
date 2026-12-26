@@ -324,6 +324,8 @@ def mesh_sets(variant, nodes, baked):
             key = pre + "tierod_" + node[7:9]
         elif node == "STEER_PLATE":
             key = pre + "steerplate"
+        elif node == "SENSOR":                      # the timing sensor: drawn with the front panel, it moves with it
+            key = pre + "front_panel"
         elif node.startswith("PART_"):              # a damage group
             key = pre + node[5:].lower()
         else:
@@ -415,6 +417,15 @@ def materials_json(variants):
         nm = "tskart_tyre.skin.s%d" % n
         mats[nm] = dict(name=nm, mapTo=nm, **{"class": "Material"}, Stages=[stage(tspec, "tyre_used.png"), {}, {}, {}],
                         dynamicCubemap=True, version=1.5)
+    # the timing sensor's light: the jbeam's glowMap swaps the mesh's material for one of these (SENSOR_LUA)
+    led = MATERIALS["sensor_led"]
+    for state in ("off", "on"):
+        nm = "tskart_sensor_led_" + state
+        st = stage(led, None)
+        if state == "on":
+            st.update(baseColorFactor=[*led["glow"], 1.0], emissiveFactor=list(led["glow"]), emissiveIntensityNits=5000)
+        mats[nm] = dict(name=nm, mapTo=nm, **{"class": "Material"}, Stages=[st, {}, {}, {}], dynamicCubemap=True,
+                        version=1.5)
     return mats
 
 
@@ -1379,6 +1390,35 @@ return M
 """
 
 
+# the timing sensor's light on the front panel (kart_model._timing_sensor): blinks slowly, always on, as AC's does
+# (export_ac.csp_plastics); the glowMap reads the value
+SENSOR_GLOW = {"tskart_sensor_led": {"simpleFunction": {"techspeed_sensor": 1}, "off": "tskart_sensor_led_off",
+                                     "on": "tskart_sensor_led_on"}}
+SENSOR_LUA = """\
+-- Techspeed rental kart: the timing sensor's green light on the front panel blinks slowly.
+local M = {}
+M.type = "auxiliary"
+M.relevantDevice = nil
+
+local EVERY, LIT = 1.6, 0.35             -- s: a blink each, and how long it is lit
+local clock = 0
+
+local function init()
+  clock = math.random() * EVERY          -- (not every kart's at once)
+  electrics.values.techspeed_sensor = 0
+end
+
+local function updateGFX(dt)
+  clock = (clock + dt) % EVERY
+  electrics.values.techspeed_sensor = clock < LIT and 1 or 0
+end
+
+M.init = init
+M.updateGFX = updateGFX
+return M
+"""
+
+
 # ----------------------------------------------------------------- export
 def export(out_root):
     vdir = os.path.join(out_root, "vehicles", MODEL)
@@ -1392,7 +1432,9 @@ def export(out_root):
                    ["techspeed_chassis", ["techspeed_chassis"], [], "techspeed_chassis_rental", "Chassis", {"coreSlot": True}]],
         # KART_PROBE=1 builds in the debug probe (tools/dev/bng_probe.lua): which node runs away when the kart goes
         # unstable in game, written to beamng.log
-        "controller": [["fileName"], ["vehicleController", {}]] + ([["techspeed_probe", {}]] if PROBE else []),
+        "controller": [["fileName"], ["vehicleController", {}], ["techspeed_sensor", {}]] +
+                      ([["techspeed_probe", {}]] if PROBE else []),
+        "glowMap": SENSOR_GLOW,
         "scaledragCoef": 1,
         "variables": [VARIABLE_COLUMNS],
     }}
@@ -1405,6 +1447,8 @@ def export(out_root):
         hp = hardpoints(nodes, [b for b in baked if not b.optional])
         hp["ballast"] = ballast_points(nodes, baked)
         meshes = mesh_sets(variant, nodes, baked)
+        # (the parts' own shapes place their nodes, not the timing sensor, which only rides on the front panel)
+        bare = mesh_sets(variant, nodes, [b for b in baked if b.node != "SENSOR"])
         mats = sorted({s[0] for subs in meshes.values() for s in subs})
         # the steering wheel prop is laid out like steer_01a but kept in the vehicle's own DAE, so (as the
         # stock cars do with theirs, e.g. etk800_steer) its node sits where the wheel is: the game draws a
@@ -1425,7 +1469,7 @@ def export(out_root):
                       mats)
         print("  %s: %d triangles" % (variant, sum(len(s[4]) for subs in meshes.values() for s in subs)))
         jb["techspeed_chassis_" + variant], ballast = chassis_part(variant, car0, hp, nodes, set(meshes),
-                                                                   part_points(meshes, "tskart_%s_" % variant))
+                                                                   part_points(bare, "tskart_%s_" % variant))
         jb.update(ballast)
         for cid in car_ids:
             eng_key = cid.split("_")[-1]
@@ -1447,12 +1491,13 @@ def export(out_root):
                                                "slotType": "paint_design", "skinName": "s%d" % (i + 1)}
     json.dump(jb, open(os.path.join(vdir, MODEL + ".jbeam"), "w", encoding="utf-8"), indent=1)
     json.dump(materials_json(variants), open(os.path.join(vdir, "main.materials.json"), "w", encoding="utf-8"), indent=1)
+    os.makedirs(os.path.join(vdir, "lua", "controller"))
+    with open(os.path.join(vdir, "lua", "controller", "techspeed_sensor.lua"), "w", encoding="utf-8", newline="\n") as f:
+        f.write(SENSOR_LUA)
     if any(c.get("brake_clutch") for c in ACTIVE_CARS.values()):
-        os.makedirs(os.path.join(vdir, "lua", "controller"))
         with open(os.path.join(vdir, "lua", "controller", "techspeed_brakeclutch.lua"), "w", encoding="utf-8", newline="\n") as f:
             f.write(BRAKE_CLUTCH_LUA)
     if PROBE:
-        os.makedirs(os.path.join(vdir, "lua", "controller"), exist_ok=True)
         shutil.copy(os.path.join(ROOT, "tools", "dev", "bng_probe.lua"), os.path.join(vdir, "lua", "controller", "techspeed_probe.lua"))
 
     for cid in ACTIVE_CARS:

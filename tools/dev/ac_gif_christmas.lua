@@ -1,7 +1,7 @@
 -- The Christmas kart's film for tools/dev/ac_gif.py: a late afternoon at the track, the hat close up in turn with the
 -- karts together, a view every 4 s. Look through the pictures and give ac_gif.py make the best moments.
 --   python tools/dev/ac_gif.py film tools/dev/ac_gif_christmas.lua <folder> --seconds 55 --levels 100,100,100,100,100,100,100,100
---   python tools/dev/ac_gif.py make <folder> docs/christmas.gif --cuts 46.5-48.5,23.6-25.9,18.6-20.0   (0.4.0's)
+--   python tools/dev/ac_gif.py make <folder> docs/christmas.gif --cuts 51.3-53.1,31.0-32.8,11.0-12.7 --colors 128   (0.4.1's)
 local HOUR, FIRST, EACH, RATE = 17.0, 6, 4, 25     -- the time of day; s of the first view and of each; pictures a second
 
 local function setClock()

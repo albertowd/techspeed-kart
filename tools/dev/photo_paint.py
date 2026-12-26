@@ -1,6 +1,7 @@
 """Trace a livery off a reference photo: every point of a part's printed face is projected through the photo's fitted
 camera (tools/dev/photo_match.py) and the paint's colour read there, sorted into the livery's colours. The result is the
-part's paint in its own panel coordinates, which textures.py lays under the logos, the text and the number plate.
+part's paint in its own panel coordinates, ragged as a trace is: the guide textures.py's curves are drawn after
+(textures._photo_points).
 
     python tools/dev/photo_paint.py [variant]   -> source/paint/<variant>_<panel>.png  (+ build/renders/match/paint/*)
 

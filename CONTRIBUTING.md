@@ -7,7 +7,7 @@ For what the mod is and how to install it, see the [README](README.md).
 
 | Folder | What is in it |
 |---|---|
-| `source/` | The karts' sources: `rental/` (v2) and `rental_v1/`, each a multi-piece `.blend` (with an `.fbx` copy) and its textures (with kart 1's livery), and `logos/` (the Velopark logo the liveries carry, and Techspeed's badge and T, `logo.png` and `icon.png`). Both games are built from these. See [Sources](#sources). |
+| `source/` | The karts' sources: `rental/` (v2) and `rental_v1/`, each a multi-piece `.blend` (with an `.fbx` copy) and its textures (with kart 1's livery), and `logos/` (the Velopark logo, which no livery carries now, and Techspeed's badge and T, `logo.png` and `icon.png`). Both games are built from these. See [Sources](#sources). |
 | `tools/` | Python scripts that make the sources, convert them to each game, paint the liveries and render the pictures. `tools/dev/` holds the checks and the photo-matching tools, `tools/fonts/` the Techspeed lettering's fonts (OFL). |
 | `references/` | Photos and videos of the real karts the model is made from, and the GoKart 0.5c mod archive (`GoKart_0.5c.7z`, whose sound banks the Assetto Corsa karts use; downloaded from [overtake.gg](https://www.overtake.gg/threads/gokart.138738/); replace it here when GoKart is updated there). |
 | `docs/` | The pictures in the README (and the Christmas kart's GIF, `christmas.gif`), which the overtake.gg page uses too, and `social_preview.jpg`, the repository's picture on GitHub (Settings, Social preview). |
@@ -220,8 +220,9 @@ the source: every build paints the ones it carries into `build/skins/<variant>/<
 per kart locally, all 36 in a release. Only kart 1's livery is in the source, as `source/<variant>/textures/body_livery.png`
 (the one the `.blend` shows). To change a livery, change `SKINS` or the painting code in `tools/textures.py`.
 
-The rentals come in their fleets' liveries, numbered 1 to 36 (`FLEET_SIZE`): the v2 in gloss black with red and orange
-flames, the v1 in black, red and gold; the Velopark logo is `source/logos/velopark.png`. Techspeed's own lettering
+The rentals come in their fleets' liveries, numbered 1 to 36 (`FLEET_SIZE`): the v2 in Techspeed's new livery, gloss
+black with red and yellow stripes and one number card, on the front panel, its numbers with two digits; the v1 in
+black, red and gold. The atlas also holds the timing sensor's tape, with the kart's number in pen. Techspeed's own lettering
 (TECHSPEED, RACING EQUIPMENT, the pedals' TECH, the steering wheel's T) is drawn by `tools/techspeed_brand.py` in the
 wordmark's face (Orbitron, `tools/fonts/`, OFL), and `python tools/techspeed_brand.py` writes the badge and the T as
 `source/logos/logo.png` and `icon.png`. Every third kart
@@ -262,7 +263,22 @@ from the driver's bones (`driver3d.ini` hides the helmet and face from the cockp
 - The Christmas kart (`cars.CHRISTMAS_CAR`, in `AC_CARS`: AC only) is the v2 13hp with `christmas_hat`. The hat is in
   both source models, hidden (`kart_model._christmas_hat`, nodes `HAT` to `HAT_3`), and only `bb.collect(hat=True)` reads
   it. `extension/christmas_hat.lua` (`export_ac.csp_christmas_hat`) swings its joints as damped springs, pushed by the
-  kart's acceleration and the wind. Its pictures are the liveries' `preview_hat.jpg` (`render_previews.py`).
+  kart's acceleration and the wind. It carries only livery 25 (`cars.CHRISTMAS_SKIN`), in every build, whose picture is
+  `preview_hat.jpg` (`render_previews.py`).
+- The liveries' pictures (`render_previews.PREVIEWS`): AC's are `preview_ac.jpg` and `preview_hat.jpg`, in a dark showroom
+  as the game's own cars have (`blender_bridge.render(stage="showroom")`); `preview.jpg`, on white, is for the others.
+- A fleet's karts differ only in the number, and every third has worn tyres, so the livery is painted once and each number
+  put on a copy (`textures._fleet_liveries`). The kart is rendered once per look with no number and once all in the
+  number's ink, with a map of which spot of the livery each pixel shows; every kart's number is then pasted in from its
+  own livery, with no render of its own (`render_previews._fleet_previews`). Render one at a time: Blender already uses
+  every core, and `blender_bridge` opts out of Windows' efficiency mode, which slowed background renders some six times.
+- The plastics (nose, side pods, front panel, rear cover) shake on their mounts: `extension/plastics.lua`
+  (`export_ac.csp_plastics`, the figures in `PLASTICS`) turns and lifts each whole part as damped springs, as the hat's; it
+  can't bend them, as BeamNG does. The nose and the rear cover hang on nodes of their own for it (`SHAKEN`), since CSP
+  crumples `PART_NOSE` and `PART_REAR_COVER` themselves in crashes. The front panel's foot rests on the nose, never in it.
+- The timing sensor (`kart_model._timing_sensor`, node `SENSOR`, hung on `PART_FRONT_PANEL`) shakes with the panel and a
+  little more, and the same script blinks its light. In BeamNG the sensor is part of the front panel's mesh and shakes with its nodes; `lua/controller/techspeed_sensor.lua`
+  blinks the light through the jbeam's `glowMap`.
 - A new tyre's red line wears off: AC keeps a tyre's texture all session, so the model carries a hidden copy of each
   tyre per stage of wear (material `tyre_wear_N`, in LODs A and B; `export_ac.TYRE_WEAR_KM`, the last one the used
   tyre), and the car script `extension/tyres.lua` shows the next one as the kart covers the distance, and the new tyre
@@ -370,7 +386,7 @@ the physics from the SkipBarber's, with stand-in tyres (see TODO.md).
   bodywork's bends and creases (the livery's shapes mislead).
 - `tools/dev/photo_paint.py [variant]`: traces the v2's nose and front panel paint off the studio front photo onto the
   model (each point of the part projected through the photo's fitted camera, its colour sorted into the livery's) and
-  writes `source/paint/<variant>_<part>.png`, which `textures.py` lays under the logos, the text and the number plate.
+  writes `source/paint/<variant>_<part>.png`, the guide the curves in `textures.py` are drawn after.
   Run it again after changing the nose's or the panel's shape.
 - `tools/dev/photo_triangulate.py`: a point's position from its pixels in two or more of those photos;
   `tools/dev/photo_unproject.py`: where a pixel lands on a known plane.
@@ -381,11 +397,12 @@ the physics from the SkipBarber's, with stand-in tyres (see TODO.md).
   videos: cockpit and F6 cameras, steering, the driver's posture, the pedals and the driver's feet (with Custom
   Shaders Patch). CSP loads the car physics script, the tyres change with the rain, a new tyre's red line wears off,
   and the setup's ballast shows its blocks and adds their weight. The AI at strengths 60 to 98 and its starts were
-  checked with the v2 13hp at Tarumã, and the Christmas hat swings there.
+  checked with the v2 13hp at Tarumã, and the Christmas hat swings there. The plastics shake on their mounts, and the
+  timing sensor's light blinks.
 - BeamNG.drive 0.40: the rentals drive at all three tracks, with the game's driver in the seat, the pedals moving, the
   onboard cameras, the previews in the vehicle selector and the ballast part.
-- Not yet seen in game: the 36 fleet liveries, the onboard sound in both games, the clutch heat, the AI's fuel plan
-  with `fuel_cons.ini`.
+- Not yet seen in game: the 36 fleet liveries, the timing sensor in BeamNG.drive, the onboard sound in both games, the
+  clutch heat, the AI's fuel plan with `fuel_cons.ini`.
 
 ## Known gaps
 

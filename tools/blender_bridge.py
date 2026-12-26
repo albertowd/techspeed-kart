@@ -6,9 +6,11 @@ names (BODY, STEER_HR, WHEEL_LF, SUSP_LF, ...). Materials are named after
 the keys in materials.py. Both game converters read the source through
 collect(), so edits made in Blender reach AC and BeamNG alike.
 """
+import ctypes
 import json
 import math
 import os
+import sys
 from dataclasses import dataclass
 
 import bpy
@@ -17,7 +19,22 @@ from mathutils import Matrix, Vector
 
 from materials import MATERIALS
 
-INNER_BLACK = ("body_livery", "pod_stripe")      # painted shells: their solidified inner side is plain black
+
+def _full_speed():
+    """Ask Windows 11 not to run this program in efficiency mode, which it does to one started behind other windows: Blender
+    got 3.5 of 20 threads, and a preview took 24 s instead of 4. The program's priority stays as it is."""
+    if sys.platform != "win32":
+        return
+    kernel = ctypes.WinDLL("kernel32")
+    kernel.GetCurrentProcess.restype = ctypes.c_void_p
+    kernel.SetProcessInformation.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p, ctypes.c_ulong]
+    state = (ctypes.c_ulong * 3)(1, 1, 0)          # PROCESS_POWER_THROTTLING_STATE: version 1, execution speed, off
+    kernel.SetProcessInformation(kernel.GetCurrentProcess(), 4, state, ctypes.sizeof(state))    # 4: ProcessPowerThrottling
+
+
+_full_speed()
+
+INNER_BLACK = ("body_livery",)                   # painted shells: their solidified inner side is plain black
 
 
 @dataclass
@@ -398,41 +415,146 @@ def node_world(nodes, name):
 
 
 # ----------------------------------------------------------------- previews
-def render(path, cam_pos, target, lens=50, size=(1280, 800), samples=48, ortho=None):
+def _stage_light(name, kind, energy, location, target, **settings):
+    light = bpy.data.lights.new(name, kind)
+    light.energy = energy
+    for key, value in settings.items():
+        setattr(light, key, value)
+    obj = bpy.data.objects.new(name, light)
+    obj.location = location
+    obj.rotation_euler = (Vector(target) - Vector(location)).to_track_quat("-Z", "Y").to_euler()
+    return obj
+
+
+def _stage_world(name, colour, strength):
+    world = bpy.data.worlds.new(name)
+    world.use_nodes = True
+    bg = world.node_tree.nodes["Background"]
+    bg.inputs["Color"].default_value = (*colour, 1)
+    bg.inputs["Strength"].default_value = strength
+    return world
+
+
+def _stage_floor(name, colour):
+    """A 40 m floor; returns it and its material."""
+    mesh = bpy.data.meshes.new(name)
+    mesh.from_pydata([(-20, -20, 0), (20, -20, 0), (20, 20, 0), (-20, 20, 0)], [], [(0, 1, 2, 3)])
+    mat = bpy.data.materials.new(name)
+    mat.use_nodes = True
+    mat.node_tree.nodes["Principled BSDF"].inputs["Base Color"].default_value = (*colour, 1)
+    mesh.materials.append(mat)
+    return bpy.data.objects.new(name, mesh), mat
+
+
+def _white_stage():
+    sun = bpy.data.lights.new("sun", "SUN")
+    sun.energy = 3.5
+    so = bpy.data.objects.new("preview_sun", sun)
+    so.rotation_euler = (math.radians(40), math.radians(15), math.radians(30))
+    floor, _ = _stage_floor("preview_floor", (0.8, 0.8, 0.8))
+    return _stage_world("w", (0.85, 0.86, 0.88), 0.9), [so, floor]
+
+
+# Assetto Corsa's previews have a round pool of light on the floor, the same in every one of them: its colour (linear)
+# by the distance from its centre (m), measured in them and laid on the floor as render_previews.AC_CAM sees it
+SHOWROOM_POOL = [(0.0, (0.0044, 0.0060, 0.0075)), (0.6, (0.0043, 0.0060, 0.0074)), (0.9, (0.0041, 0.0057, 0.0071)),
+                 (1.15, (0.0039, 0.0054, 0.0068)), (1.25, (0.0036, 0.0051, 0.0064)), (1.35, (0.0035, 0.0045, 0.0055)),
+                 (1.45, (0.0033, 0.0037, 0.0045)), (1.55, (0.0026, 0.0029, 0.0036)), (1.65, (0.0017, 0.0021, 0.0026)),
+                 (1.75, (0.0011, 0.0012, 0.0015)), (1.85, (0.0006, 0.0006, 0.0006)), (2.5, (0.0005, 0.0005, 0.0005)),
+                 (4.0, (0.0006, 0.0009, 0.0015))]
+SHOWROOM_POOL_AT = (0.21, 0.19, 0)                  # its centre
+SHOWROOM_POOL_TURN, SHOWROOM_POOL_DEPTH = math.radians(-37.9), 1 / 1.38    # away from AC_CAM it is this much shorter
+SHOWROOM_GAIN = 20                                  # the floor's colour is this much lighter, and its light dimmer
+
+
+def _showroom_stage():
+    """Assetto Corsa's own previews: a black room, the round pool of light on the floor under the car, and soft boxes
+    whose reflections draw the edges of the dark bodywork."""
+    floor, mat = _stage_floor("preview_showroom_floor", (0, 0, 0))
+    floor.location, floor.rotation_euler.z = SHOWROOM_POOL_AT, SHOWROOM_POOL_TURN
+    floor.scale.y = SHOWROOM_POOL_DEPTH
+    tree = mat.node_tree
+    bsdf = tree.nodes["Principled BSDF"]
+    bsdf.inputs["Specular IOR Level"].default_value = 0.0
+    coord = tree.nodes.new("ShaderNodeTexCoord")
+    dist = tree.nodes.new("ShaderNodeVectorMath")
+    dist.operation = "LENGTH"
+    span = tree.nodes.new("ShaderNodeMapRange")
+    span.inputs["From Max"].default_value = SHOWROOM_POOL[-1][0]
+    ramp = tree.nodes.new("ShaderNodeValToRGB")
+    stops = ramp.color_ramp.elements
+    stops[1].position = 1.0
+    for i, (r, colour) in enumerate(SHOWROOM_POOL):
+        stop = stops[i] if i in (0, len(SHOWROOM_POOL) - 1) else stops.new(r / SHOWROOM_POOL[-1][0])
+        stop.color = (*(c * SHOWROOM_GAIN for c in colour), 1)
+    tree.links.new(coord.outputs["Object"], dist.inputs[0])
+    tree.links.new(dist.outputs["Value"], span.inputs["Value"])
+    tree.links.new(span.outputs["Result"], ramp.inputs["Fac"])
+    tree.links.new(ramp.outputs["Color"], bsdf.inputs["Base Color"])
+    aim = (0, 0, 0.25)
+    lights = [_stage_light("preview_showroom_top", "AREA", 100, (0, 0.3, 3.2), aim, shape="RECTANGLE", size=2.4, size_y=3.0),
+              _stage_light("preview_showroom_key", "AREA", 85, (3.4, 1.6, 2.0), aim, shape="RECTANGLE", size=2.0, size_y=1.2),
+              _stage_light("preview_showroom_front", "AREA", 55, (-1.2, 4.2, 1.8), aim, shape="RECTANGLE", size=2.0, size_y=1.2),
+              _stage_light("preview_showroom_rim", "AREA", 70, (-2.6, -3.0, 2.0), aim, shape="RECTANGLE", size=2.5, size_y=0.8)]
+    # the floor has a light of its own, even all over it, so that the pool keeps its shape: the kart only shades it
+    even = _stage_light("preview_showroom_even", "SUN", math.pi / SHOWROOM_GAIN, (0, 0, 5), (0, 0, 0), angle=math.radians(50))
+    for name, state, group in (("preview_floor_only", "INCLUDE", [even]), ("preview_not_floor", "EXCLUDE", lights)):
+        receivers = bpy.data.collections.new(name)
+        receivers.objects.link(floor)
+        receivers.collection_objects[0].light_linking.link_state = state
+        for light in group:
+            light.light_linking.receiver_collection = receivers
+    return _stage_world("preview_showroom", (0, 0, 0), 0.0), [floor, *lights, even]
+
+
+_STAGES = {"white": _white_stage, "showroom": _showroom_stage}
+
+
+def _set_stage(stage):
+    """Light the scene with one of _STAGES, made on its first use in the open file, and hide the others."""
+    sc = bpy.context.scene
+    marker = "preview_stage_" + stage
+    if marker not in bpy.data.collections:
+        world, objs = _STAGES[stage]()
+        coll = bpy.data.collections.new(marker)
+        sc.collection.children.link(coll)
+        for obj in objs:
+            coll.objects.link(obj)
+        world["preview_stage"] = stage
+    for other in _STAGES:
+        coll = bpy.data.collections.get("preview_stage_" + other)
+        if coll is not None:
+            coll.hide_render = other != stage
+    sc.world = next(w for w in bpy.data.worlds if w.get("preview_stage") == stage)
+
+
+def render(path, cam_pos, target, lens=50, size=(1280, 800), samples=48, ortho=None, stage="white", region=None):
+    """stage: "white", a bright floor and sky, or "showroom", the dark room of Assetto Corsa's previews.
+    region: render only this part of the picture, (left, top, right, bottom) in pixels; the file holds just the part."""
     sc = bpy.context.scene
     for o in bpy.data.objects:
         if o.type == "EMPTY":
             o.hide_render = True
     if "preview_cam" not in bpy.data.objects:
-        world = bpy.data.worlds.new("w")
-        world.use_nodes = True
-        world.node_tree.nodes["Background"].inputs["Color"].default_value = (0.85, 0.86, 0.88, 1)
-        world.node_tree.nodes["Background"].inputs["Strength"].default_value = 0.9
-        sc.world = world
         sc.render.engine = "CYCLES"
         sc.cycles.device = "CPU"
         sc.cycles.use_denoising = True
-        sun = bpy.data.lights.new("sun", "SUN")
-        sun.energy = 3.5
-        so = bpy.data.objects.new("preview_sun", sun)
-        so.rotation_euler = (math.radians(40), math.radians(15), math.radians(30))
-        sc.collection.objects.link(so)
-        floor = bpy.data.meshes.new("floor")
-        floor.from_pydata([(-20, -20, 0), (20, -20, 0), (20, 20, 0), (-20, 20, 0)], [], [(0, 1, 2, 3)])
-        fm = bpy.data.materials.new("preview_floor")
-        fm.use_nodes = True
-        fm.node_tree.nodes["Principled BSDF"].inputs["Base Color"].default_value = (0.8, 0.8, 0.8, 1)
-        floor.materials.append(fm)
-        fo = bpy.data.objects.new("preview_floor", floor)
-        sc.collection.objects.link(fo)
         cam = bpy.data.cameras.new("cam")
         co = bpy.data.objects.new("preview_cam", cam)
         sc.collection.objects.link(co)
         sc.camera = co
+    _set_stage(stage)
     sc.cycles.samples = samples
     # "Standard", like a photo: the default AgX washed the lemon number plates out to beige
     sc.view_settings.view_transform = "Standard"
     sc.render.resolution_x, sc.render.resolution_y = size
+    sc.render.use_border = sc.render.use_crop_to_border = region is not None
+    if region:
+        # (Blender cuts the edges down to whole pixels: a hair over each, or rounding makes the part a pixel short)
+        left, right = ((x + 0.01) / size[0] for x in (region[0], region[2]))
+        bottom, top = ((size[1] - y + 0.01) / size[1] for y in (region[3], region[1]))
+        sc.render.border_min_x, sc.render.border_max_x = left, right
+        sc.render.border_min_y, sc.render.border_max_y = bottom, top
     cam = bpy.data.objects["preview_cam"]
     cam.data.type = "ORTHO" if ortho else "PERSP"
     if ortho:
