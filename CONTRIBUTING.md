@@ -285,12 +285,16 @@ from the driver's bones (`driver3d.ini` hides the helmet and face from the cockp
   again on new tyres. The worn-tyre liveries are left alone. The far LODs keep the new tyre (material `tyre_far`).
   Swapping the tyres' textures from the script instead (`setMaterialTexture`) lost CSP's wet look on the worn tyre.
 
-Each AC kart has four levels of detail (`export_ac.AC_LODS`, listed in `data/lods.ini`): the full model up to 12 m,
-then `_LOD_B` (to 40 m), `_LOD_C` (to 150 m) and `_LOD_D`. `blender_bridge.collect` bakes them from the same source:
+Each AC kart has four levels of detail (`export_ac.AC_LODS`, listed in `data/lods.ini`): the full model up to 20 m,
+then `_LOD_B` (to 60 m), `_LOD_C` (to 150 m) and `_LOD_D`. `blender_bridge.collect` bakes them from the same source:
 Subdivision levels lowered, Bevels left out in the far ones, small parts and loose pieces (bolts, nuts) dropped, and
 the rest decimated before its Solidify, never over a cap of triangles per part (the v2's side pods are far denser
 than the rest) nor under a floor (flat, low-poly mouldings like the nose break apart below it), with higher floors by
-name for the v1's band and the tyres. Their meshes are merged per node and material, and the steering wheel's node is
+name for the v1's band and the tyres. The air box, the hat and the rims stay in every LOD (`export_ac.LOD_KEEP`): they
+make the kart's outline and its shadow. `pedals.lua` keeps the driver drawn up to 80 m from the camera, as CSP hides the
+drivers of distant cars and leaves their visors. CSP also draws only the nearest few karts whole (`[VISIBLE_CARS]` in its
+`graphics_adjustments.ini`): the others lose their small meshes in the picture and in the shadows, so the hat's ball and the
+parts that make the kart's shape have a triangle with no area that makes them count as large (`export_ac.WIDE_PARTS`). The LODs' meshes are merged per node and material, and the steering wheel's node is
 `STEER_LR`, as in Kunos' LODs. The LODs carry no textures: AC takes them from the main model. The main model has the
 cockpit nodes Kunos' cars have: `COCKPIT_HR` holds the seat (CSP treats it as the car's interior) and `COCKPIT_LR`
 LOD B's copy of it, drawn instead beyond `[COCKPIT_HR] DISTANCE_SWITCH` (7 m). Content Manager's car analysis
@@ -379,7 +383,8 @@ the physics from the SkipBarber's, with stand-in tyres (see TODO.md).
 - `tools/dev/render_wheels.py [variant]` and `tools/dev/render_supports.py [variant]`: close-ups of the wheels (the
   tyre's texture, the tyre on the rim) and of the protector's supports and the valves, in `build/renders/`.
 - `tools/dev/lod_check.py <variant>`: the four AC LODs side by side with their triangle counts
-  (`build/renders/<variant>_lods.jpg`); look at it after changing `AC_LODS` or a part's modifiers.
+  (`build/renders/<variant>_lods.jpg`); look at it after changing `AC_LODS` or a part's modifiers. `--hat` puts the
+  Christmas hat on, `--rear` looks from the engine's side.
 - `tools/dev/ac_gif.py`: films AI karts in Assetto Corsa at its highest settings, with the camera in a Lua file
   (`ac_gif_christmas.lua`, the Christmas kart's), and makes a GIF of the best moments.
 - `tools/dev/photo_reflections.py`: a photo with the paint filtered out, leaving only the reflections, which trace the

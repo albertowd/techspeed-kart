@@ -4,6 +4,12 @@ What's new in each version. Downloads are on the [releases page](https://github.
 
 ## [Unreleased]
 
+- Assetto Corsa: the karts far from you keep their drivers; some showed an empty seat with a floating visor, with Custom Shaders Patch.
+- Assetto Corsa: karts in the distance keep the engine's air box and the wheel rims, so the Christmas hat no longer floats.
+- Assetto Corsa: the karts' shadows keep their whole shape in a big grid; many shrank to the bumpers' outline, with Custom Shaders Patch.
+- Assetto Corsa: the Christmas hat's white ball no longer comes and goes on the karts around you, with Custom Shaders Patch.
+- Assetto Corsa: the karts stay in full detail up to 20 m from you, instead of 12.
+
 ## [0.4.1] - 2026-12-25
 
 - The v2 wears Techspeed's new livery, with sharp red and yellow stripes and one number card, on the front panel.

@@ -229,12 +229,31 @@ def _evaluate(obj):
     return bpy.data.meshes.new_from_object(obj.evaluated_get(dg))
 
 
+def _tris_without(obj, modifiers):
+    """The object's triangles with these modifiers (their places in its stack) off: what goes into its shell."""
+    off = [m for i, m in enumerate(obj.modifiers) if i in modifiers and m.show_viewport]
+    for m in off:
+        m.show_viewport = False
+    try:
+        me = _evaluate(obj)
+    finally:
+        for m in off:
+            m.show_viewport = True
+    me.calc_loop_triangles()
+    n = len(me.loop_triangles)
+    bpy.data.meshes.remove(me)
+    return n
+
+
 def _evaluated_mesh(obj, lod):
     """The object's mesh with its modifiers applied. For a LOD (dict(ratio, min_tris, drop, subsurf, bevel), and
     optionally max_tris and floors), its Subdivision modifiers are held to lod["subsurf"] levels, its Bevels left
     out unless lod["bevel"], and it is decimated to lod["ratio"] of its triangles (never over lod["max_tris"] nor
     under lod["min_tris"], or the higher floor lod["floors"] gives parts by name) by a Decimate modifier added for
-    the moment before its Solidify and Bevel, so a shell keeps two even sides. The object is left as it was."""
+    the moment before its Solidify and Bevel, so a shell keeps two even sides. What goes into those is never cut under
+    half of lod["min_tris"]: a bevel makes many triangles of a plain box's 12, and cut by the bevelled box's count the
+    box itself collapsed (the air box and the timing sensor were gone from LOD B, the Christmas hat floating over
+    nothing). The object is left as it was."""
     if not lod:
         return _evaluate(obj)
     saved = []
@@ -256,6 +275,9 @@ def _evaluated_mesh(obj, lod):
         # band) break apart and round ones (the tyres) turn square below it
         floor = max([lod["min_tris"]] + [n for start, n in lod.get("floors", {}).items() if obj.name.startswith(start)])
         ratio = max(ratio, floor / max(nt, 1))
+        shell = [i for i, m in enumerate(obj.modifiers) if m.type in ("SOLIDIFY", "BEVEL")]
+        if shell:
+            ratio = max(ratio, lod["min_tris"] / 2 / max(_tris_without(obj, shell), 1))
         if ratio >= 0.999 or len(obj.data.polygons) <= 4:     # Decimate needs more than 3 faces
             return me
         bpy.data.meshes.remove(me)
@@ -263,7 +285,6 @@ def _evaluated_mesh(obj, lod):
         mod.decimate_type = "COLLAPSE"
         mod.ratio = ratio
         mod.use_collapse_triangulate = True
-        shell = [i for i, m in enumerate(obj.modifiers) if m.type in ("SOLIDIFY", "BEVEL")]
         if shell:
             obj.modifiers.move(len(obj.modifiers) - 1, shell[0])
         try:
@@ -303,8 +324,9 @@ def collect(lod=None, optional=False, hat=False):
     Returns (nodes, baked): nodes = {name: (parent_name, local 4x4 np)},
     baked = list of Baked in node-local coordinates (one per object+material).
     lod = dict(ratio, min_tris, drop, loose, subsurf, bevel) bakes a lower-detail copy: objects whose largest size is
-    under `drop` metres and loose pieces under `loose` are
-    left out and the rest decimated (_evaluated_mesh). The source file is left as it was.
+    under `drop` metres and loose pieces under `loose` are left out, but for those whose names start with one of
+    `keep`; those that start with one of `skip` are left out too, and the rest decimated (_evaluated_mesh). The
+    source file is left as it was.
     optional: the optional parts too (the setup's ballast, hidden from render), their Baked.optional set.
     hat: the Christmas hat too (kart_model._christmas_hat), as an ordinary part; without it neither its meshes nor its
     nodes are there.
@@ -325,7 +347,10 @@ def collect(lod=None, optional=False, hat=False):
             continue
         if obj.type != "MESH" or obj.name.startswith("preview_") or (obj.hide_render and not (is_hat or optional and is_opt)):
             continue                                                                    # (preview_: render()'s floor)
-        if lod and max(obj.dimensions) < lod["drop"]:
+        if lod and obj.name.startswith(tuple(lod.get("skip", ()))):
+            continue
+        kept = bool(lod) and obj.name.startswith(tuple(lod.get("keep", ())))
+        if lod and not kept and max(obj.dimensions) < lod["drop"]:
             continue
         node = obj.parent.name if (obj.parent and obj.parent.type == "EMPTY") else "BODY"
         node_world = bpy.data.objects[node].matrix_world if node in bpy.data.objects else Matrix.Identity(4)
@@ -363,7 +388,7 @@ def collect(lod=None, optional=False, hat=False):
         if me.uv_layers.active:
             me.uv_layers.active.data.foreach_get("uv", uv)
         uv = uv.reshape(-1, 2)
-        if lod:
+        if lod and not kept:
             keep = _large_parts(vidx[loops.reshape(-1, 3)], co, lod["loose"])
             loops, tmat = loops.reshape(-1, 3)[keep].reshape(-1), tmat[keep]
             if not len(tmat):

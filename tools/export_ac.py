@@ -884,14 +884,32 @@ DRIVER_HIDDEN = ("DRIVER:HELMET1985", "DRIVER:GLASS_1985", "DRIVER:GEO_Driver_FA
 # no part over `max_tris` (the v2's side pods are far denser than the rest) nor under `min_tris`, or its `floors`
 # by name (the v1's band breaks apart and the tyres turn square below them; `drop` stays under the tyres' size).
 # Content Manager rates LODs B, C and D as right up to 45k, 11k and 5k triangles (its car analysis); the v2 bakes
-# ~38k / 10k / 4.6k, the v1 ~24k / 7k / 3.2k. The driver is AC's own driver_80 with its own LODs.
+# ~41k / 11k / 5k with the hat, the v1 ~27k / 8k / 4k. The driver is AC's own driver_80 with its own LODs.
+# What makes the kart's outline stays in every LOD however small: the air box and the hat on it (one without the other
+# floats), and the rims (without them the wheels are open rings). The far LODs are seen up close too: with a big grid in
+# the picture Custom Shaders Patch draws the farthest LOD for the karts over its limit (LIMIT_VISIBLE_CARS).
+# The farthest one leaves out (`skip`) the axles and tie rods, hidden low between the wheels: their tubes don't get lighter.
+LOD_KEEP = ("air_cleaner", "hat_brim", "hat_cone_", "hat_bobble", "rim_", "exhaust_soot_")
+# Custom Shaders Patch leaves small meshes out of any kart but the nearest few, in the picture and in the shadows and in
+# every LOD: first those of about 5 cm or less (the hat's white ball came and went as the camera moved), then all under
+# about 60 cm from their middle, which left only the bumpers' tubes in the shadow. It goes by the mesh's own points, not
+# the sphere kept in the file, so these parts, the kart's shape, get a triangle with no area, that long (m), never drawn.
+WIDE_PARTS = {("hat_", "HAT_", "exhaust_soot_"): 0.15,
+              ("sidepod_", "nose_0", "nose_1", "rear_cover_0", "rear_cover_1", "seat", "front_panel", "air_cleaner", "muffler",
+               "engine_head", "engine_cylinder", "engine_recoil"): 1.5}
+WIDE_NODES = ("PART_POD_", "PART_NOSE_body", "PART_REAR_COVER_body", "PART_SEAT_seat", "PART_FRONT_PANEL_body", "PART_ENGINE_",
+              "BODY_air")         # the same parts' meshes in the lower LODs, merged by node and material
 AC_LODS = [
-    ("", 0, 12, None),
-    ("_LOD_B", 12, 40, dict(subsurf=1, bevel=True, ratio=0.12, min_tris=48, max_tris=3500, drop=0.025, loose=0.025)),
-    ("_LOD_C", 40, 150, dict(subsurf=0, bevel=False, ratio=0.035, min_tris=48, max_tris=700, drop=0.12, loose=0.10,
-                             floors={"protector_band": 160, "tyre_": 160})),
-    ("_LOD_D", 150, 1500, dict(subsurf=0, bevel=False, ratio=0.02, min_tris=24, max_tris=300, drop=0.22, loose=0.15,
-                               floors={"protector_band": 120, "tyre_": 72})),
+    ("", 0, 20, None),
+    ("_LOD_B", 20, 60, dict(subsurf=1, bevel=True, ratio=0.12, min_tris=48, max_tris=3500, drop=0.025, loose=0.025,
+                            keep=LOD_KEEP, floors={"hat_": 240})),
+    ("_LOD_C", 60, 150, dict(subsurf=0, bevel=False, ratio=0.035, min_tris=48, max_tris=700, drop=0.12, loose=0.10,
+                             keep=LOD_KEEP,
+                             floors={"protector_band": 160, "tyre_": 160, "hat_": 120, "air_cleaner": 64})),
+    ("_LOD_D", 150, 1500, dict(subsurf=0, bevel=False, ratio=0.02, min_tris=24, max_tris=225, drop=0.22, loose=0.15,
+                               keep=LOD_KEEP, skip=("axle_L", "axle_R", "tie_rod_tube_", "air_cleaner_stud",
+                                                    "exhaust_soot_"),
+                               floors={"protector_band": 120, "tyre_": 72, "hat_cone_": 96, "hat_": 48, "air_cleaner": 64})),
 ]
 
 
@@ -903,6 +921,7 @@ COCKPIT_PARTS = ("PART_SEAT",)
 COCKPIT_SWITCH = 7
 FOOT_TIME = 0.25        # s for the pedals and feet to go from off to full at the most (pedals.lua)
 FOOT_EASE = 0.06        # s: the pedals and feet ease after the inputs, no corner in their travel (pedals.lua)
+DRIVER_SEEN = 80        # m from the camera: up to here the driver is always drawn (pedals.lua); CSP hides distant ones
 AI_BRAKE_HINT = 0.65    # ai.ini PEDALS BRAKE_HINT, at full strength (the physics script lowers it with the strength)
 AI_GAS_GAIN = 1.0       # ai.ini PEDALS GASGAIN: the AI's throttle against its gap to the speed it wants
 
@@ -931,6 +950,24 @@ def cockpit_nodes(k, lod_b):
                         have.add(tex)
             n.material_id = ids[mat.name]
         lr.children.append(part)
+
+
+def wide(name):
+    """How long a mesh has to be, for Custom Shaders Patch to keep it (WIDE_PARTS), or 0."""
+    if name.startswith(WIDE_NODES):
+        return 1.5
+    return next((size for names, size in WIDE_PARTS.items() if name.startswith(names)), 0)
+
+
+def widen(verts, tris, size):
+    """The mesh with a triangle of no area across its middle, size long, if it is shorter than that."""
+    lo, hi = verts[:, :3].min(0), verts[:, :3].max(0)
+    if (hi - lo).max() >= size:
+        return verts, tris
+    ends = np.repeat(verts[:1], 3, 0)
+    ends[:, :3] = (lo + hi) / 2 + np.array([[-1, 0, 0], [-1, 0, 0], [1, 0, 0]]) * size / 2
+    n = len(verts)
+    return np.vstack([verts, ends]), np.vstack([tris, [[n, n + 1, n + 2]]])
 
 
 def merge_baked(baked):
@@ -1224,7 +1261,8 @@ def build_kn5(nodes, baked, y_cog, tex_dir, root_name, tyre_wear=None, far_tyres
         for i, (p, n_, u, t) in enumerate(split_mesh(pos, nrm, uv, b.tris)):
             tg = tangents(p, n_, u, t)
             mesh = kn5.Node(b.name if i == 0 else "%s_%d" % (b.name, i), 2)
-            mesh.verts = np.c_[p, n_, u, tg].astype(np.float32)
+            verts, t = widen(np.c_[p, n_, u, tg], t, wide(b.name))
+            mesh.verts = verts.astype(np.float32)
             mesh.indices = t.reshape(-1).astype(np.uint16)
             mesh.material_id = mats[b.material]
             mesh.cast_shadows = MATERIALS.get(b.material, {}).get("alpha", 1.0) >= 1.0
@@ -1746,6 +1784,7 @@ local rest = {}
 -- easing after them by FOOT_EASE (a lag), so they start and stop gently (AC's AI can flick the throttle between 0
 -- and 1 from one frame to the next, and at 0.15 s a stroke with no ease the feet still looked too quick)
 local FOOT_TIME, FOOT_EASE = %.2f, %.2f
+local DRIVER_SEEN = %d   -- m from the camera
 local gasNow, brakeNow = 0, 0
 local gasEased, brakeEased = 0, 0
 
@@ -1775,13 +1814,16 @@ function script.update(dt)
   local gas, brake = gasEased * gasTravel, brakeEased * brakeTravel
   turn(pedalGas, across, gas)
   turn(pedalBrake, across, brake)
-  ac.updateDriverModel()
+  -- (true: the driver drawn too. CSP hides distant cars' drivers, from the third row of the grid on in the cockpit view,
+  -- and left the visor floating over an empty seat)
+  ac.updateDriverModel(nil, car.distanceToCamera < DRIVER_SEEN)
   turn(ankleRight, acrossRight, gas)
   turn(ankleLeft, acrossLeft, brake)
   ac.debug('pedal nodes (gas, brake)', #pedalGas .. ', ' .. #pedalBrake)
   ac.debug('ankle nodes (right, left)', #ankleRight .. ', ' .. #ankleLeft)
 end
-""" % (v(axes["R"]), v(axes["L"]), PEDAL_TRAVEL["gas"], PEDAL_TRAVEL["brake"], FOOT_TIME, FOOT_EASE))
+""" % (v(axes["R"]), v(axes["L"]), PEDAL_TRAVEL["gas"], PEDAL_TRAVEL["brake"], FOOT_TIME, FOOT_EASE,
+       DRIVER_SEEN))
 
 
 def csp_tyre_wear(out, worn_skins):
